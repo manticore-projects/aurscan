@@ -59,6 +59,14 @@ func main() {
 	argv0 := os.Args[0]
 	args := os.Args[1:]
 
+	// A contradictory environment is an operational error in every mode,
+	// including the hooks: guessing which of two explicit settings the user
+	// meant is how a gate ends up weaker than configured (#98).
+	if msg := pipeline.ConfigError(); msg != "" {
+		fmt.Fprintln(os.Stderr, ui.Red("error: ")+msg)
+		os.Exit(3)
+	}
+
 	// --debug may appear anywhere; strip it and enable tracing (issue #17).
 	args = stripDebug(args)
 
@@ -174,6 +182,10 @@ func main() {
 
 	if len(args) > 0 && args[0] == "--rules-only" {
 		os.Setenv("AURSCAN_RULES_ONLY", "1")
+		if msg := pipeline.ConfigError(); msg != "" {
+			fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--rules-only with AURSCAN_REQUIRE_LLM=1: "+msg)
+			os.Exit(3)
+		}
 		args = args[1:]
 	}
 	if len(args) == 0 {

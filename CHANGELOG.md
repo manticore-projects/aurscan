@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`AURSCAN_REQUIRE_LLM=1`** (#98). With no LLM backend available, a scan
+  normally falls back to static rules, and a package with no high-severity
+  hit comes back `OK` at confidence 40. With this set, that result is
+  `SUSPICIOUS` and marked failed instead: the interactive gate prompts, the
+  hook path with no terminal fails closed, `--score` returns 255. A
+  `MALICIOUS` floor is unchanged and static findings are kept. Combining it
+  with `AURSCAN_RULES_ONLY=1` or `--rules-only` is a startup error. The
+  default is unchanged.
+
 ## [0.9.3] - 2026-11-02
 
 ### Fixed

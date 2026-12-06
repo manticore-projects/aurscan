@@ -40,8 +40,46 @@ func Run(pkg string, files scan.Files, rep string) scan.Result {
 	if _, err := scan.PickBackend(); err == nil {
 		return applyFloor(scan.Scan(pkg, files, sig), hits)
 	}
-	// No backend: fall back to a deterministic rules-only verdict.
+	// No backend: fall back to a deterministic rules-only verdict — unless the
+	// user said a scan without a model does not count (#98).
+	if RequireLLM() {
+		return requireLLMVerdict(rulesOnlyVerdict(pkg, hits, "no LLM backend configured — static rules only"))
+	}
 	return rulesOnlyVerdict(pkg, hits, "no LLM backend configured — static rules only")
+}
+
+// RequireLLM reports whether the user asked that a scan without a model never
+// count as a pass (AURSCAN_REQUIRE_LLM=1, #98). It exists for one failure: the
+// backend disappearing unnoticed — a CLI logged out or missing from PATH in the
+// hook environment — after which every update would quietly drop to
+// rules-only and keep passing on a confidence-40 OK.
+func RequireLLM() bool { return os.Getenv("AURSCAN_REQUIRE_LLM") == "1" }
+
+// ConfigError reports a contradictory environment, or "" when it is
+// consistent. Checked at startup so the contradiction is an error, not a
+// silent precedence rule.
+func ConfigError() string {
+	if RequireLLM() && AllowRulesOnly() {
+		return "AURSCAN_RULES_ONLY=1 and AURSCAN_REQUIRE_LLM=1 contradict each other; unset one"
+	}
+	return ""
+}
+
+// requireLLMVerdict turns a rules-only result into a non-passing one. The
+// static findings are kept: they are still true, they just are not the review
+// the user asked for. A MALICIOUS floor stays MALICIOUS; anything else becomes
+// SUSPICIOUS, so the interactive gate prompts and the hook path with no
+// terminal fails closed, exactly as for a backend that errored. Failed is set
+// because the scan the user configured did not happen — --score reports 255
+// and --json reports failed:true, rather than a number derived from rules.
+func requireLLMVerdict(r scan.Result) scan.Result {
+	if r.V.Verdict != "MALICIOUS" {
+		r.V.Verdict = "SUSPICIOUS"
+	}
+	r.V.Summary = "No LLM backend available and AURSCAN_REQUIRE_LLM=1; static rules alone do not count as a pass. " +
+		"Check that the backend is installed, logged in and on PATH in this environment."
+	r.Failed = true
+	return r
 }
 
 // StrictFloor reports whether the user asked for the widest floor
