@@ -98,6 +98,12 @@ type Result struct {
 	// than freshly produced by a backend. A cached result cost nothing this run,
 	// so its Usage is zero.
 	Cached bool
+	// Coverage of the AUR repository, counted by pipeline.Run (not cached:
+	// recomputed from the file set every run). Reviewed files were read as
+	// text; Data files are binary data classified as inert; Unread files could
+	// not be read. Makepkg artifacts and remote fetches are not repository
+	// files and are not counted.
+	Reviewed, Data, Unread int
 }
 
 func failClosed(why string) Verdict {

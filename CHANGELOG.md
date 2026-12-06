@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **OK no longer shows a percentage.** The terminal prints how much of the
+  packaging was reviewed instead, e.g. `packaging reviewed: 58 repository
+  files + 5 binary data`. SUSPICIOUS and MALICIOUS keep their confidence.
+  The OK value was 95 with no info findings and 80 with any — so in practice
+  80 on most packages, read as "one in five may be malicious", while it only
+  meant "a note was printed". It is now a constant 95 for `--score` (98
+  instead of 93 for most clean packages) and `--json`; info findings no
+  longer change it. Neither number is a probability; the README says so.
 - **Binary files are classified instead of counted as unread scripts.**
   Committed `.tar`/`.tar.gz`/`.tgz` archives (up to 1 MB) are expanded in
   memory into `<archive>!/<member>` entries. A binary with no executable bit

@@ -20,6 +20,30 @@ import (
 
 // Run scans one package. rep is optional pre-formatted reputation text.
 func Run(pkg string, files scan.Files, rep string) scan.Result {
+	res := run(pkg, files, rep)
+	res.Reviewed, res.Data, res.Unread = coverage(files)
+	return res
+}
+
+// coverage counts what the scan saw of the AUR repository itself — the scope
+// aurscan vouches for. Remote downloads are outside that scope and are not
+// counted either way.
+func coverage(files scan.Files) (reviewed, data, unread int) {
+	for name, c := range files {
+		switch {
+		case strings.HasPrefix(name, remotePrefix), rules.IsArtifact(c), rules.IsArchive(c):
+		case rules.IsBinaryData(c):
+			data++
+		case rules.IsOmitted(c):
+			unread++
+		default:
+			reviewed++
+		}
+	}
+	return reviewed, data, unread
+}
+
+func run(pkg string, files scan.Files, rep string) scan.Result {
 	// Opt-in: retrieve the scripts this package pipes into a shell, so the
 	// reviewer sees what the URL serves rather than having to curl it by hand.
 	// Purely additive — see fetchRemoteScripts.

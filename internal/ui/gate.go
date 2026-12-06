@@ -95,13 +95,38 @@ func printFindings(out io.Writer, findings []scan.Finding, w int, quotes bool) {
 	}
 }
 
+// VerdictMeta is the line of metadata printed after a verdict badge.
+//
+// For a blocking verdict it is the confidence: how strongly the findings
+// point at a problem. For OK there is no percentage. A number next to OK reads
+// as "the chance this package is fine", and nothing here is calibrated to say
+// that; what OK does establish is that the packaging was reviewed, so the
+// meta line says how much of it.
+func VerdictMeta(r scan.Result) string {
+	var parts []string
+	if r.V.Verdict == "OK" {
+		if r.Reviewed > 0 {
+			m := fmt.Sprintf("packaging reviewed: %d repository files", r.Reviewed)
+			if r.Data > 0 {
+				m += fmt.Sprintf(" + %d binary data", r.Data)
+			}
+			if r.Unread > 0 {
+				m += fmt.Sprintf(", %d not read", r.Unread)
+			}
+			parts = append(parts, m)
+		}
+	} else {
+		parts = append(parts, fmt.Sprintf("confidence %.0f%%", r.V.Confidence))
+	}
+	if r.Cached {
+		parts = append(parts, "cached")
+	}
+	return strings.Join(parts, ", ")
+}
+
 func printVerdict(r scan.Result) {
 	badge := VerdictBadge(r.V.Verdict)
-	meta := fmt.Sprintf("confidence %.0f%%", r.V.Confidence)
-	if r.Cached {
-		meta += ", cached"
-	}
-	fmt.Printf("[%s] %s  %s\n", badge, Bold(r.Pkg), Dim(meta))
+	fmt.Printf("[%s] %s  %s\n", badge, Bold(r.Pkg), Dim(VerdictMeta(r)))
 	w := TerminalWidth()
 	if r.V.Synopsis != "" {
 		fmt.Printf("  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
@@ -246,8 +271,7 @@ func GateVia(results []scan.Result, in io.Reader, out io.Writer, strict bool) bo
 func GateViaChoice(results []scan.Result, in io.Reader, out io.Writer, strict, allowSkip bool) Decision {
 	w := TerminalWidth()
 	for _, r := range results {
-		fmt.Fprintf(out, "[%s] %s (confidence %.0f%%)\n",
-			VerdictBadge(r.V.Verdict), r.Pkg, r.V.Confidence)
+		fmt.Fprintf(out, "[%s] %s (%s)\n", VerdictBadge(r.V.Verdict), r.Pkg, VerdictMeta(r))
 		if r.V.Synopsis != "" {
 			fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
 		}
@@ -303,7 +327,7 @@ func GateViaChoice(results []scan.Result, in io.Reader, out io.Writer, strict, a
 // build-time check) or Abort. End of input aborts.
 func SelectChoice(r scan.Result, in io.Reader, out io.Writer) Decision {
 	w := TerminalWidth()
-	fmt.Fprintf(out, "[%s] %s (confidence %.0f%%)\n", VerdictBadge(r.V.Verdict), r.Pkg, r.V.Confidence)
+	fmt.Fprintf(out, "[%s] %s (%s)\n", VerdictBadge(r.V.Verdict), r.Pkg, VerdictMeta(r))
 	if r.V.Synopsis != "" {
 		fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
 	}

@@ -562,10 +562,13 @@ func deriveConfidence(verdict string, nCrit, nWarn, nInfo int) float64 {
 	}
 	switch verdict {
 	case "OK":
-		if nInfo == 0 {
-			return 95
-		}
-		return 80
+		// Info findings never change the verdict, and they no longer change
+		// this either. Lowering OK to 80 whenever one was present made the
+		// number track "a note was printed" — remote_source_unreviewed on most
+		// packages — and read as "one in five of these may be malicious".
+		// The terminal shows coverage for OK instead of a percentage; this
+		// value survives only for --score and --json.
+		return 95
 	case "SUSPICIOUS":
 		return float64(clamp(55+10*(nWarn-1), 50, 90))
 	case "MALICIOUS":

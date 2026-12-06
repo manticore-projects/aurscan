@@ -431,6 +431,8 @@ score=$(aurscan --score - < PKGBUILD)   # capture just the number
 
 Note that exit `0` means trust score 0 (most dangerous), so test the numeric value rather than relying on `&&`/`||`.
 
+**What the numbers are, and are not.** The score and the JSON `confidence` are fixed functions of which findings fired: no model emits them, and they are not probabilities. For SUSPICIOUS and MALICIOUS the confidence says how strongly the findings point at a problem, and the terminal shows it. For OK it is a constant 95 (score 98): a clean result is a clean result, and an info note does not lower it. The terminal shows no percentage for OK at all, because "95%" next to a clean package reads as the chance it is benign, which nothing here is calibrated to state. It shows what aurscan vouches for instead: how much of the packaging — the AUR repository — was reviewed. The software the package downloads and builds is outside that scope.
+
 ### Debugging the model
 
 If a scan returns "malformed JSON", or you just want to see what went over the wire, add `--debug` anywhere on the command line. It traces, to stderr, the selected backend, the full request payload, the raw response, and the reason any parse failed.

@@ -109,3 +109,15 @@ func TestQuoteContinuationLinesAlign(t *testing.T) {
 		}
 	}
 }
+
+// OK carries coverage, not a percentage; blocking verdicts keep confidence.
+func TestVerdictMeta(t *testing.T) {
+	ok := scan.Result{V: scan.Verdict{Verdict: "OK", Confidence: 95}, Reviewed: 58, Data: 5}
+	if m := VerdictMeta(ok); strings.Contains(m, "%") || !strings.Contains(m, "58 repository files + 5 binary data") {
+		t.Errorf("OK meta = %q", m)
+	}
+	susp := scan.Result{V: scan.Verdict{Verdict: "SUSPICIOUS", Confidence: 65}, Cached: true}
+	if m := VerdictMeta(susp); m != "confidence 65%, cached" {
+		t.Errorf("SUSPICIOUS meta = %q", m)
+	}
+}
