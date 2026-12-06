@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit PR review configuration (#96). The app itself is installed on the
+# repository by a maintainer; this file only shapes what it says.
+#
+# It is a second reader, not a gate: it never requests changes, and nothing in
+# CI waits on it. Its comments are suggestions for the human reviewer.
+
+language: en-US
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    # Third-party code, reviewed upstream and pinned by go.sum.
+    - "!vendor/**"
+    # Deliberately malicious and deliberately broken samples. Review comments
+    # on them are noise at best and a "fix" at worst.
+    - "!testdata/**"
+
+  path_instructions:
+    - path: "internal/rules/**"
+      instructions: >-
+        Static detection rules. A rule change that narrows matching must come
+        with a test showing the real threat still fires; a rule change that
+        widens matching must come with a false-positive test from a real
+        package. Flag any change that lets a rule in the non-overridable set
+        (fatalCodes / Floor) be cleared.
+    - path: "internal/{scan,pipeline,ui}/**"
+      instructions: >-
+        Verdict and gate logic. aurscan fails closed: any error, timeout,
+        missing backend or unparseable model output must end in a non-OK
+        verdict or a blocked build, never OK. Flag any path where it does not.
+    - path: "internal/yay/**"
+      instructions: >-
+        Edits users' yay/paru configuration. Flag anything that could drop or
+        override a user's existing setting, or that interpolates
+        package-controlled strings into a shell command unquoted.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Actions must stay pinned by full commit SHA with a version comment.
+        Permissions are read-only by default and granted per job. All
+        github/codeql-action steps must use the same version.
+
+chat:
+  auto_reply: true
