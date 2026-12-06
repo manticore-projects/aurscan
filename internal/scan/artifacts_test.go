@@ -28,7 +28,8 @@ source=("https://cache-redirector.jetbrains.com/intellij-jbr/${_zipname}")
 	write("PKGBUILD", []byte(pkgbuild))
 	write("jbr_jcef-25.0.4.1-linux-x64-b610.67.tar.gz", []byte("\x1f\x8b\x00\x00binary"))
 	write("jre-jetbrains-25.0.4.1b610.67-2-x86_64.pkg.tar.zst", []byte("\x28\xb5\x2f\xfd\x00"))
-	write("stray.bin", []byte("\x00\x01")) // committed binary: stays omitted
+	write("stray.bin", []byte("\x00\x01"))                        // committed inert binary: a repository file, not an artifact
+	write("stray.elf", []byte("\x7fELF\x02\x01\x01\x00\x00\x00")) // committed program: stays omitted
 
 	files, err := CollectDir(dir)
 	if err != nil {
@@ -39,8 +40,11 @@ source=("https://cache-redirector.jetbrains.com/intellij-jbr/${_zipname}")
 			t.Errorf("%s: not marked as a makepkg artifact", n)
 		}
 	}
-	if files["stray.bin"] != rules.OmittedContent {
-		t.Errorf("stray.bin must stay an omitted repository file")
+	if !rules.IsBinaryData(files["stray.bin"]) {
+		t.Errorf("stray.bin must be recorded as repository binary data, got %q", files["stray.bin"])
+	}
+	if files["stray.elf"] != rules.OmittedContent {
+		t.Errorf("stray.elf must stay an omitted repository file")
 	}
 
 	p := buildPrompt("jre-jetbrains", files, Signals{})

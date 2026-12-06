@@ -172,6 +172,15 @@ func Scan(pkg string, files Files, sig Signals) Result {
 			last = Result{Pkg: pkg, V: v, Usage: u, Failed: true}
 			continue
 		}
+		if v.Checks != nil {
+			// The data guarantee needs the file set, which the parser does not
+			// see. Re-derive so label, findings and summary stay one derivation.
+			if confined := confineBinaryData(v.Checks, files); !sameIDs(confined, v.Checks) {
+				syn := v.Synopsis
+				v = VerdictFromChecks(confined)
+				v.Synopsis = syn
+			}
+		}
 		res := finishResult(pkg, v, u, i > 0, be)
 		res.Model = be.ModelID()
 		// Only cache a genuine PRIMARY verdict. A fallback verdict is a degraded
@@ -223,11 +232,15 @@ func buildPrompt(pkg string, files Files, sig Signals) string {
 	// apart from "I was not given the install scriptlet" — a distinction the
 	// PKGBUILD alone cannot express, because the only link between a PKGBUILD
 	// and its scriptlet is a filename string in install=.
-	var supplied, omitted, artifacts []string
+	var supplied, omitted, artifacts, data, archives []string
 	for _, n := range names {
 		switch {
 		case rules.IsArtifact(files[n]):
 			artifacts = append(artifacts, n)
+		case rules.IsBinaryData(files[n]):
+			data = append(data, n)
+		case rules.IsArchive(files[n]):
+			archives = append(archives, n)
 		case rules.IsOmitted(files[n]):
 			omitted = append(omitted, n)
 		default:
@@ -250,8 +263,29 @@ func buildPrompt(pkg string, files Files, sig Signals) string {
 			"not text, so they were NOT reviewed. Your review is INCOMPLETE: trigger\n" +
 			"incomplete_scan and do not certify behaviour that could live in them.\n")
 	} else {
-		sb.WriteString("Every file in the package is listed above. Any file referenced by the\n" +
-			"package but absent from this list was NOT reviewed.\n")
+		sb.WriteString("Every file in the package is listed above or in the sections below. Any\n" +
+			"file referenced by the package but absent from all of them was NOT reviewed.\n")
+	}
+	if len(archives) > 0 {
+		fmt.Fprintf(&sb, "\n----- COMMITTED ARCHIVES, EXPANDED (trusted, %d) -----\n", len(archives))
+		for _, n := range archives {
+			fmt.Fprintf(&sb, "  %s\n", n)
+		}
+		sb.WriteString("These archives are committed to the repository. They were opened for you:\n" +
+			"each member is listed as <archive>!/<path> — as a supplied file if it is\n" +
+			"text, as binary data, or as not supplied. Judge the members, not the archive.\n")
+	}
+	if len(data) > 0 {
+		fmt.Fprintf(&sb, "\n----- BINARY DATA FILES (trusted, %d) -----\n", len(data))
+		for _, n := range data {
+			fmt.Fprintf(&sb, "  %s (%s)\n", n, rules.BinaryDataMeta(files[n]))
+		}
+		sb.WriteString("These are binary files with no executable bit and no program or archive\n" +
+			"signature (test vectors, images, certificates and the like). Their bytes are\n" +
+			"not shown. Report them with binary_data_unreviewed (info), never\n" +
+			"incomplete_scan — UNLESS a supplied file executes one, sources it, loads it\n" +
+			"as code, or installs it executable or into a bin/lib directory. That is\n" +
+			"visible in the supplied text, and then incomplete_scan applies.\n")
 	}
 	if len(artifacts) > 0 {
 		// Kept separate from the omitted list: these are NOT in the repository,
@@ -486,7 +520,7 @@ func CollectDir(dir string) (Files, error) {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, p)
-		if info.Size() > maxFileBytes || total > maxTotalBytes {
+		if !rules.CollectSizeOK(rel, info.Size(), maxFileBytes) || total > maxTotalBytes {
 			// Record the omission instead of dropping the name: absent and
 			// "present but not read" are different facts, and only one of them
 			// is about the package.
@@ -498,13 +532,7 @@ func CollectDir(dir string) (Files, error) {
 			files[rel] = rules.OmittedContent
 			return nil
 		}
-		text, ok := rules.TextContent(rel, data)
-		if !ok {
-			files[rel] = rules.OmittedContent
-			return nil
-		}
-		files[rel] = text
-		total += len(data)
+		rules.AddCollected(files, rel, data, int64(info.Mode().Perm()), maxFileBytes, &total, maxTotalBytes)
 		return nil
 	})
 	if err != nil {
@@ -544,8 +572,18 @@ func markBuildArtifacts(files Files) {
 		switch {
 		case rules.IsMakepkgOutput(rel):
 			files[rel] = rules.ArtifactContent
-		case downloads[rel] && content == rules.OmittedContent:
+		case downloads[rel] && (content == rules.OmittedContent || rules.IsBinaryData(content)):
 			files[rel] = rules.ArtifactContent
+		case downloads[rel] && rules.IsArchive(content):
+			// A downloaded archive was expanded like a committed one. It is
+			// not repository content: drop its members and describe it as
+			// the artifact it is.
+			files[rel] = rules.ArtifactContent
+			for k := range files {
+				if strings.HasPrefix(k, rel+rules.ArchiveSep) {
+					delete(files, k)
+				}
+			}
 		}
 	}
 }
@@ -620,6 +658,15 @@ func isGitCheckoutDir(dir string) bool {
 	}
 	for _, name := range []string{"HEAD", "config", "objects", "refs"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func sameIDs(a, b []Check) bool {
+	for i := range a {
+		if a[i].ID != b[i].ID {
 			return false
 		}
 	}

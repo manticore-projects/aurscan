@@ -149,6 +149,14 @@ var checkCatalog = map[string]checkDef{
 	// Actually reviewing the archive contents is a collector change (extract the
 	// build-hook members and hand them to the scanner), not a severity change.
 	"remote_source_unreviewed": {"info", "A remote source=() archive's contents were not inspected — checksum-pinned but unreviewed, so build hooks inside it (setup.py, build.rs, configure) were not seen"},
+	// The committed-content sibling of remote_source_unreviewed: a binary file
+	// in the repository with no executable bit and no program or archive
+	// signature (DER test vectors, icons). Its bytes cannot be reviewed as
+	// text, but it is not a place behaviour can live unless something runs it
+	// — and anything that runs it is in the supplied text. Info tier for the
+	// same reason as its sibling: blocking on it held a 193-byte test vector
+	// to a stricter standard than a whole unread source release (openssl-1.1).
+	"binary_data_unreviewed": {"info", "A binary data file committed to the repository (no executable bit, no program or archive signature) was listed but its bytes were not reviewed"},
 	// The third tier of the npm/cargo question. unrelated_pkg_manager_exec asks
 	// whether the fetch is for THIS project; pkg_manager_build_deps says it is,
 	// and warns because the fetch leaves source=(). This says it is, AND that
@@ -218,6 +226,7 @@ var checkLabel = map[string]string{
 
 	"build_cache_unconfined":   "build cache written outside $srcdir",
 	"remote_source_unreviewed": "remote source archive not reviewed",
+	"binary_data_unreviewed":   "binary data file not reviewed",
 	"pkg_manager_deps_pinned":  "fetches its own deps, lockfile-pinned",
 	"editor_rc_inert":          "inert editor rc left in the repository",
 	"note":                     "note",
@@ -239,6 +248,7 @@ var checkLabel = map[string]string{
 // worse than a repeated paragraph.
 var perPackage = map[string]bool{
 	"remote_source_unreviewed": true,
+	"binary_data_unreviewed":   true,
 	"build_cache_unconfined":   true,
 	"pkg_manager_deps_pinned":  true,
 	"note":                     false,

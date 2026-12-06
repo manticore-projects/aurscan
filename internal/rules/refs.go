@@ -126,6 +126,12 @@ func hasFile(files map[string]string, name string) bool {
 		return true
 	}
 	for k := range files {
+		// An archive member is not where makepkg looks for install= or a
+		// local source=() file. Letting "x.tar!/foo.install" satisfy
+		// install=foo.install would hide a missing scriptlet.
+		if IsArchiveMember(k) {
+			continue
+		}
 		if k == name {
 			return true
 		}

@@ -226,6 +226,8 @@ WARNING checks (a hit means the package needs review before building):
     * a .pkg.tar.zst or other built artifact left in the build directory by an
       earlier makepkg run. That is makepkg's own output, not an input. Use
       remote_source_unreviewed.
+    * a file listed under BINARY DATA FILES. Use binary_data_unreviewed, unless a
+      supplied file executes, sources or installs it executable (see that list).
   Do not trigger incomplete_scan merely because you cannot see inside an archive.
 - pkg_manager_build_deps — npm/cargo/pip/go fetching THIS project's own declared
   dependencies while building it, WITHOUT pinning what it resolves. Normal for
@@ -323,6 +325,11 @@ INFO (recorded and shown, but never a reason to block a build):
   nothing about WHOSE dependencies these are — if the fetched package is
   unrelated to this software, that is still unrelated_pkg_manager_exec, lockfile
   or not.
+- binary_data_unreviewed — a file under BINARY DATA FILES: committed binary data
+  (test vectors, icons, certificates) with no executable bit and no program or
+  archive signature. Report it ONCE PER PACKAGE and name the files in that note.
+  Info, not a warning — but if a supplied file executes, sources, loads or
+  installs one of them executable, that is incomplete_scan instead.
 - remote_source_unreviewed — a source=() entry downloads an archive (sdist,
   release tarball, zip, wheel, crate) whose contents you cannot see. Report it
   ONCE PER PACKAGE, not once per file, and name the archives in that one note.

@@ -26,7 +26,7 @@ func TestTextContentPatchWithNUL(t *testing.T) {
 // The exemption needs both a patch name and diff content.
 func TestTextContentStillRejectsBinary(t *testing.T) {
 	cases := map[string]string{
-		"cms_pwri_kek_oob.der": "0\x82\x00\xbd\x06\x09*\x86H",                 // real binary
+		"cms_pwri_kek_oob.der": "0\x82\x00\xbd\x06\x09*\x86H",                  // real binary
 		"notadiff.patch":       "just bytes \x00\x01\x02",                      // patch name, no diff
 		"helper.sh":            "--- a\n+++ b\n\x00",                           // diff shape, wrong name
 		"blob.diff":            "\x7fELF\x02\x01\x01\x00\x00\x00 no diff here", // ELF named .diff

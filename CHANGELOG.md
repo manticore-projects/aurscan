@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Binary files are classified instead of counted as unread scripts.**
+  Committed `.tar`/`.tar.gz`/`.tgz` archives (up to 1 MB) are expanded in
+  memory into `<archive>!/<member>` entries. A binary with no executable bit
+  and no program or archive signature is recorded as data and reported by a
+  new info-tier check, `binary_data_unreviewed`; it no longer blocks `OK`.
+  Executables, program signatures (ELF, PE, Mach-O, `#!`, Java class, wasm),
+  nested or compressed archives and links stay unread and keep blocking.
+  This is enforced in Go as well as in the prompt: an `incomplete_scan` that
+  names only data files is remapped, unless a supplied shell file runs,
+  sources or installs one of them executable. Archive members never satisfy
+  `install=` or local `source=()` references. Motivation: `openssl-1.1` was
+  blocked because five DER test vectors (190–558 bytes) inside three
+  committed tars were "not supplied", while the unread 15 MB upstream tarball
+  is info-tier. Verdict-cache version bumped to v13.
+
 ### Fixed
 - **A patch carrying raw binary test bytes is read, not reported as
   unread.** `openssl-1.1`'s `CVE-2024-0727-2.patch` (3.9 KB) adds PKCS#12

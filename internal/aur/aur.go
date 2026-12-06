@@ -147,26 +147,19 @@ func FetchSnapshot(pkgbase string) (scan.Files, bool, error) {
 		// Record what we skip. An omitted file is still a file the package
 		// HAS, which is a different fact from one it lacks — and the auditor
 		// must be told its review is incomplete rather than exhaustive.
-		if hdr.Size > maxFileBytes || total > maxTotalBytes {
+		if !rules.CollectSizeOK(rel, hdr.Size, maxFileBytes) || total > maxTotalBytes {
 			files[rel] = rules.OmittedContent
 			continue
 		}
-		data, err := io.ReadAll(io.LimitReader(tr, maxFileBytes+1))
+		data, err := io.ReadAll(io.LimitReader(tr, rules.MaxArchiveBytes+1))
 		if err != nil {
 			files[rel] = rules.OmittedContent
 			continue
 		}
-		text, ok := rules.TextContent(rel, data)
-		if !ok {
-			files[rel] = rules.OmittedContent
-			continue
-		}
-		files[rel] = text
-		total += len(data)
+		rules.AddCollected(files, rel, data, hdr.Mode, maxFileBytes, &total, maxTotalBytes)
 	}
 	return files, true, nil
 }
-
 
 var depRe = regexp.MustCompile(`(?m)^\s*(depends|makedepends|checkdepends)\s*=\s*(\S+)`)
 

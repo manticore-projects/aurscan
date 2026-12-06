@@ -47,11 +47,43 @@ const OmittedContent = "\x00aurscan:omitted"
 // it skips an omitted file. Only the prompt tells the two apart.
 const ArtifactContent = "\x00aurscan:artifact"
 
+// markerPrefix starts every marker. Real content never starts with a NUL:
+// collectors reject or rewrite NULs before this point (TextContent, isTexty).
+const markerPrefix = "\x00aurscan:"
+
 // IsOmitted reports whether a file's content is a marker rather than the file
-// itself — either an omission or a makepkg artifact.
+// itself — an omission, a makepkg artifact, binary data or an expanded
+// archive. Every content rule skips such a file; only the prompt tells the
+// kinds apart.
 func IsOmitted(content string) bool {
-	return content == OmittedContent || content == ArtifactContent
+	return strings.HasPrefix(content, markerPrefix)
 }
+
+// binaryDataPrefix marks a binary file judged inert by ClassifyBinary. The
+// rest of the marker is a short trusted description (size, mode, kind) for
+// the prompt.
+const binaryDataPrefix = markerPrefix + "data "
+
+// IsBinaryData reports whether a file was recorded as inert binary data.
+func IsBinaryData(content string) bool { return strings.HasPrefix(content, binaryDataPrefix) }
+
+// BinaryDataMeta returns the trusted description recorded for a data file.
+func BinaryDataMeta(content string) string { return strings.TrimPrefix(content, binaryDataPrefix) }
+
+// ArchiveContent marks a committed archive whose members were expanded into
+// the file set as <archive>!/<member>.
+const ArchiveContent = markerPrefix + "archive"
+
+// IsArchive reports whether a file is an expanded archive.
+func IsArchive(content string) bool { return content == ArchiveContent }
+
+// ArchiveSep joins an archive's name to a member path. A real repository
+// file name containing "!/" is not something git or makepkg produce, and the
+// separator keeps members out of reference resolution (see hasFile).
+const ArchiveSep = "!/"
+
+// IsArchiveMember reports whether a file-set key names an archive member.
+func IsArchiveMember(name string) bool { return strings.Contains(name, ArchiveSep) }
 
 // IsArtifact reports whether a file was recorded as a makepkg artifact (a
 // downloaded source or a built package) rather than a repository file.
