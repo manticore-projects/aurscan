@@ -17,6 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `AURSCAN_RULES_ONLY=1` or `--rules-only` is a startup error. The
   default is unchanged.
 
+- **Skip one package instead of aborting everything** (#94). The build-time
+  prompt offers `[s]kip`. yay and paru both abort the whole run when the
+  hook fails and cannot drop a single package mid-run, so the current run
+  still stops; with the yay v13 hook the skip is recorded for that version
+  and a new `UpgradeSelect` handler leaves the package out of the next
+  `yay -Syu`. The skip lapses when a new version is published (VCS packages:
+  until `aurscan --unskip`). `AURSCAN_SELECT_SCAN=1` additionally scans
+  upgrades before download so a skip takes effect in the same run, at the
+  cost of scanning each upgrade twice. Under paru `[s]kip` prints the
+  `--ignore` command; nothing is recorded. New: `--skipped`, `--unskip`.
+  Existing yay hooks need `aurscan --install-yay-hook` once.
+- The build-time prompt now aborts when its terminal closes, instead of
+  re-prompting forever.
 - **OpenCode Zen / Go documented** (#78): reachable through the existing
   `openai` backend with an `llmN.conf` entry. There is no `opencode` CLI or
   ACP backend: both expose a tool-using agent, and aurscan would run it

@@ -214,15 +214,36 @@ func Decide(results []scan.Result, strict bool) bool {
 	return false
 }
 
-// Gate prints every verdict, the accumulated session usage/cost, and — if any
-// package is non-OK — blocks. On a TTY it offers abort / report / override;
-// off a TTY (scripts, the editor hook in a non-interactive yay) it always
-// blocks. Returns true only if it is safe/approved to proceed.
-// GateVia is Gate's interactive core operating over an explicit reader/writer
-// rather than os.Stdin/os.Stdout. The paru PreBuildCommand hook uses it with
-// /dev/tty so the user can still decide interactively even though paru runs the
-// hook with redirected stdio. Returns true only if the user approves the build.
+// Decision is the outcome of an interactive gate.
+type Decision int
+
+const (
+	Abort   Decision = iota // stop: the build must not proceed
+	Approve                 // the user typed INSTALL: build this package
+	Skip                    // the user chose to leave this package out (#94)
+)
+
+// GateVia is GateViaChoice without the skip option. Returns true only if the
+// user approves the build.
 func GateVia(results []scan.Result, in io.Reader, out io.Writer, strict bool) bool {
+	return GateViaChoice(results, in, out, strict, false) == Approve
+}
+
+// GateViaChoice is the interactive core of the build-hook gate, operating over
+// an explicit reader/writer rather than os.Stdin/os.Stdout. The paru
+// PreBuildCommand and yay AURPostDownload hooks use it with /dev/tty so the
+// user can still decide even though the helper runs the hook with redirected
+// stdio.
+//
+// INSTALL approves this package only. The hook runs once per package, so the
+// next package is scanned and, if flagged, asked about on its own (#94).
+//
+// allowSkip adds [s]kip, for callers that can record the choice. A skip is not
+// an approval: the caller still has to stop the current build, because neither
+// helper can drop one package from a running transaction.
+//
+// End of input (the terminal went away) aborts. It used to re-prompt forever.
+func GateViaChoice(results []scan.Result, in io.Reader, out io.Writer, strict, allowSkip bool) Decision {
 	w := TerminalWidth()
 	for _, r := range results {
 		fmt.Fprintf(out, "[%s] %s (confidence %.0f%%)\n",
@@ -236,31 +257,88 @@ func GateVia(results []scan.Result, in io.Reader, out io.Writer, strict bool) bo
 		printFindings(out, r.V.Findings, w, false)
 	}
 	if autoPass(results, strict) {
-		return true
+		return Approve
 	}
 	fmt.Fprintf(out, "%s%s\n", "!! Build blocked: ",
 		WrapLine(blockLine(results, strict), w-prefixBlockGateVia, IndentBlock))
 
 	br := bufio.NewReader(in)
 	tty, _ := in.(*os.File) // for input flushing when reading from /dev/tty
-	ask := func(p string) string {
+	ask := func(p string) (string, bool) {
 		DrainInput(tty) // discard keystrokes buffered before this prompt
 		fmt.Fprint(out, p)
-		line, _ := br.ReadString('\n')
-		return strings.TrimSpace(line)
-	}
-	prompt := White("  Type INSTALL to override the scanner, or [q]uit to exit: ")
-	for {
-		switch resp := ask(prompt); {
-		case strings.EqualFold(resp, "INSTALL"):
-			return true
-		case strings.EqualFold(resp, "q"), strings.EqualFold(resp, "quit"):
-			return false
+		line, err := br.ReadString('\n')
+		if err != nil && line == "" {
+			return "", false
 		}
-		prompt = Red("  (mis-spelled) type INSTALL to override, or [q]uit to exit: ")
+		return strings.TrimSpace(line), true
+	}
+	choices := "[q]uit to exit"
+	if allowSkip {
+		choices = "[s]kip this package, or [q]uit to exit"
+	}
+	prompt := White("  Type INSTALL to override the scanner, " + choices + ": ")
+	for {
+		resp, ok := ask(prompt)
+		switch {
+		case !ok:
+			fmt.Fprintln(out)
+			return Abort
+		case strings.EqualFold(resp, "INSTALL"):
+			return Approve
+		case strings.EqualFold(resp, "q"), strings.EqualFold(resp, "quit"):
+			return Abort
+		case allowSkip && (strings.EqualFold(resp, "s") || strings.EqualFold(resp, "skip")):
+			return Skip
+		}
+		prompt = Red("  (mis-spelled) type INSTALL to override, " + choices + ": ")
 	}
 }
 
+// SelectChoice is the prompt for a package flagged before download, at yay's
+// upgrade-selection step (AURSCAN_SELECT_SCAN=1). There is no INSTALL here:
+// the package has not been downloaded, its sources have not been scanned, and
+// the build-time gate will look at it again either way. The choice is only
+// whether it stays in this run. Returns Skip, Approve (keep it for the
+// build-time check) or Abort. End of input aborts.
+func SelectChoice(r scan.Result, in io.Reader, out io.Writer) Decision {
+	w := TerminalWidth()
+	fmt.Fprintf(out, "[%s] %s (confidence %.0f%%)\n", VerdictBadge(r.V.Verdict), r.Pkg, r.V.Confidence)
+	if r.V.Synopsis != "" {
+		fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
+	}
+	if r.V.Summary != "" && showDerivedSummary(r.V) {
+		fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Summary, w-len(IndentBody), IndentBody))
+	}
+	printFindings(out, r.V.Findings, w, false)
+
+	br := bufio.NewReader(in)
+	tty, _ := in.(*os.File)
+	prompt := White("  [s]kip this upgrade, [k]eep it for the build-time check, or [q]uit: ")
+	for {
+		DrainInput(tty)
+		fmt.Fprint(out, prompt)
+		line, err := br.ReadString('\n')
+		if err != nil && line == "" {
+			fmt.Fprintln(out)
+			return Abort
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "s", "skip":
+			return Skip
+		case "k", "keep":
+			return Approve
+		case "q", "quit":
+			return Abort
+		}
+		prompt = Red("  type s to skip, k to keep, or q to quit: ")
+	}
+}
+
+// Gate prints every verdict, the accumulated session usage/cost, and — if any
+// package is non-OK — blocks. On a TTY it offers abort / report / override;
+// off a TTY (scripts, the editor hook in a non-interactive yay) it always
+// blocks. Returns true only if it is safe/approved to proceed.
 func Gate(results []scan.Result, strict bool) bool {
 	summarize(results)
 

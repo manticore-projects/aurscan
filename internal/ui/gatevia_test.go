@@ -83,3 +83,30 @@ func TestGateViaOKProceeds(t *testing.T) {
 		t.Fatal("OK should proceed without prompting")
 	}
 }
+
+// #94: [s]kip is offered only when the caller can act on it.
+func TestGateViaChoiceSkip(t *testing.T) {
+	var out strings.Builder
+	if d := GateViaChoice(mal(), strings.NewReader("s\n"), &out, false, true); d != Skip {
+		t.Fatalf("s with allowSkip = %v, want Skip", d)
+	}
+	if !strings.Contains(out.String(), "[s]kip") {
+		t.Fatal("prompt does not offer [s]kip")
+	}
+	out.Reset()
+	// Without allowSkip, "s" is just a typo: re-prompt, then q aborts.
+	if d := GateViaChoice(mal(), strings.NewReader("s\nq\n"), &out, false, false); d != Abort {
+		t.Fatalf("s without allowSkip = %v, want re-prompt then Abort", d)
+	}
+	if strings.Contains(out.String(), "[s]kip") {
+		t.Fatal("prompt offers [s]kip when the caller cannot honour it")
+	}
+}
+
+// A closed terminal must end the prompt, not spin on empty reads.
+func TestGateViaChoiceEOFAborts(t *testing.T) {
+	var out strings.Builder
+	if d := GateViaChoice(mal(), strings.NewReader(""), &out, false, true); d != Abort {
+		t.Fatalf("EOF = %v, want Abort", d)
+	}
+}

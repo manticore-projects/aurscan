@@ -93,22 +93,63 @@ func DetectWrapperAlias(helper, wrapper string) (string, bool) {
 }
 
 // yayHookLua renders the managed Lua block. self is the absolute aurscan path.
+//
+// Two autocmds:
+//   - AURPostDownload runs the build-time gate on each package. It is the one
+//     that blocks; AURSCAN_HELPER=yay tells --prebuild the skip half below is
+//     installed, so offering [s]kip there is honest.
+//   - UpgradeSelect applies recorded skips before anything is downloaded, and
+//     with AURSCAN_SELECT_SCAN=1 scans the AUR upgrades up front so a flagged
+//     one can be skipped in the same run (#94). aurscan writes the names to
+//     exclude to a temp file: io.popen in yay's Lua discards the child's
+//     stderr and stdin, os.execute keeps the terminal for the prompt.
+//     Only "aur" and "devel" entries are passed; repository upgrades are not
+//     aurscan's business.
 func yayHookLua(self string) string {
-	// self comes from os.Executable() and is shell-safe; the build dir is
-	// quoted at runtime by shq() to survive any unusual characters.
-	return yayHookBegin + "\n" +
-		"-- aurscan: scan each AUR package (PKGBUILD + downloaded sources) before install.\n" +
-		"yay.create_autocmd(\"AURPostDownload\", {\n" +
-		"  desc = \"aurscan pre-build malware scan\",\n" +
-		"  callback = function(event)\n" +
-		"    local function shq(s) return \"'\" .. tostring(s):gsub(\"'\", \"'\\\\''\") .. \"'\" end\n" +
-		"    local cmd = " + strconv.Quote(self) + " .. \" --prebuild \" .. shq(event.data.dir)\n" +
-		"    if os.execute(cmd) ~= 0 then\n" +
-		"      yay.abort(event.match .. \": blocked by aurscan\")\n" +
-		"    end\n" +
-		"  end,\n" +
-		"})\n" +
-		yayHookEnd
+	// self comes from os.Executable(); it is %q-quoted into a Lua string and
+	// shell-quoted at runtime by shq(), like every other argument.
+	return yayHookBegin + "\n" + strings.ReplaceAll(`-- aurscan: scan each AUR package (PKGBUILD + downloaded sources) before install,
+-- and leave out upgrades you chose to skip.
+local aurscan_bin = @SELF@
+local function aurscan_shq(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
+
+yay.create_autocmd("AURPostDownload", {
+  desc = "aurscan pre-build malware scan",
+  callback = function(event)
+    local cmd = "AURSCAN_HELPER=yay " .. aurscan_shq(aurscan_bin) .. " --prebuild " .. aurscan_shq(event.data.dir)
+    if os.execute(cmd) ~= 0 then
+      yay.abort(event.match .. ": blocked by aurscan")
+    end
+  end,
+})
+
+yay.create_autocmd("UpgradeSelect", {
+  desc = "aurscan: leave out skipped upgrades",
+  callback = function(event)
+    local args = {}
+    for _, u in ipairs(event.data.upgrades) do
+      if u.repository == "aur" or u.repository == "devel" then
+        table.insert(args, aurscan_shq(u.name) .. " " .. aurscan_shq(u.base) .. " " .. aurscan_shq(u.remote_version))
+      end
+    end
+    if #args == 0 then return nil end
+    local out = os.tmpname()
+    local rc = os.execute(aurscan_shq(aurscan_bin) .. " --upgrade-select " .. aurscan_shq(out) .. " " .. table.concat(args, " "))
+    local exclude = {}
+    local f = io.open(out, "r")
+    if f then
+      for line in f:lines() do
+        if line ~= "" then table.insert(exclude, line) end
+      end
+      f:close()
+    end
+    os.remove(out)
+    if rc ~= 0 then yay.abort("upgrade stopped at aurscan's prompt") end
+    if #exclude > 0 then return { exclude = exclude } end
+    return nil
+  end,
+})
+`, "@SELF@", strconv.Quote(self)) + yayHookEnd
 }
 
 // InstallYayHook writes the AURPostDownload hook into the user's init.lua,

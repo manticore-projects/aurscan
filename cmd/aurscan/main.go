@@ -21,11 +21,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/manticore-projects/aurscan/internal/aur"
 	"github.com/manticore-projects/aurscan/internal/config"
 	"github.com/manticore-projects/aurscan/internal/pipeline"
 	"github.com/manticore-projects/aurscan/internal/scan"
+	"github.com/manticore-projects/aurscan/internal/skip"
 	"github.com/manticore-projects/aurscan/internal/ui"
 	"github.com/manticore-projects/aurscan/internal/version"
 	"github.com/manticore-projects/aurscan/internal/yay"
@@ -45,6 +47,8 @@ const usage = `usage:
   aurscan --install-yay-hook       enable scanning in yay v13 init.lua (no wrapper)
   aurscan --uninstall-paru-hook    remove aurscan hook from paru.conf
   aurscan --uninstall-yay-hook     remove aurscan hook from yay init.lua
+  aurscan --skipped                list packages left out of yay upgrades
+  aurscan --unskip <pkgbase...>    stop leaving these packages out
   aurscan --debug ...              trace LLM request/response to stderr
   aurscan --refresh ...            ignore any cached verdict; re-scan and re-store
   aurscan --no-cache ...           disable the verdict cache for this run
@@ -96,6 +100,15 @@ func main() {
 	if len(args) > 0 && args[0] == "--prebuild" {
 		yay.PrebuildHook(args[1:])
 		return
+	}
+	if len(args) > 0 && args[0] == "--upgrade-select" {
+		os.Exit(yay.UpgradeSelect(args[1:]))
+	}
+	if len(args) > 0 && args[0] == "--skipped" {
+		os.Exit(listSkipped())
+	}
+	if len(args) > 0 && args[0] == "--unskip" {
+		os.Exit(unskip(args[1:]))
 	}
 	if len(args) > 0 && args[0] == "--install-paru-hook" {
 		path, chained, err := yay.InstallParuHook()
@@ -460,4 +473,47 @@ func scoreMode(rest []string) int {
 	score := scan.TrustScore(res.V)
 	fmt.Println(score) // machine-readable: just the number on stdout
 	return score
+}
+
+// listSkipped prints the skip ledger (#94).
+func listSkipped() int {
+	m := skip.Load()
+	if len(m) == 0 {
+		fmt.Println("No packages are being left out of upgrades.")
+		return 0
+	}
+	bases := make([]string, 0, len(m))
+	for b := range m {
+		bases = append(bases, b)
+	}
+	sort.Strings(bases)
+	for _, b := range bases {
+		e := m[b]
+		when := ""
+		if !e.Time.IsZero() {
+			when = ui.Dim("  skipped " + e.Time.Local().Format("2006-01-02"))
+		}
+		fmt.Printf("%s %s%s\n", b, e.Version, when)
+	}
+	fmt.Println(ui.Dim("ledger: " + skip.Path()))
+	return 0
+}
+
+// unskip removes entries from the skip ledger.
+func unskip(bases []string) int {
+	if len(bases) == 0 {
+		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--unskip takes one or more package bases (see --skipped)")
+		return 3
+	}
+	removed, err := skip.Remove(bases...)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, ui.Red("error: ")+err.Error())
+		return 3
+	}
+	if len(removed) == 0 {
+		fmt.Println("None of those were being skipped.")
+		return 0
+	}
+	fmt.Println("No longer skipped: " + strings.Join(removed, " "))
+	return 0
 }

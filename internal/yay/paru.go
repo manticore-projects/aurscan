@@ -2,6 +2,7 @@ package yay
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/manticore-projects/aurscan/internal/pipeline"
 	"github.com/manticore-projects/aurscan/internal/scan"
+	"github.com/manticore-projects/aurscan/internal/skip"
 	"github.com/manticore-projects/aurscan/internal/ui"
 )
 
@@ -274,15 +276,63 @@ func PrebuildHook(args []string) {
 	// Non-OK, or a degraded fallback-OK: try to prompt on the controlling terminal.
 	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
 		defer tty.Close()
-		if ui.GateVia(results, tty, tty, true) {
+		switch ui.GateViaChoice(results, tty, tty, true, true) {
+		case ui.Approve:
 			fmt.Fprintln(tty, "Proceeding at your request — be careful.")
 			os.Exit(0)
+		case ui.Skip:
+			recordSkip(tty, abs)
+		default:
+			fmt.Fprintln(tty, "Build aborted by aurscan.")
 		}
-		fmt.Fprintln(tty, "Build aborted by aurscan.")
 		os.Exit(maxInt(1, ui.WorstExit(results)))
 	}
 
 	// No controlling terminal: fail closed.
 	ui.Decide(results, true)
 	os.Exit(maxInt(1, ui.WorstExit(results)))
+}
+
+// envHelper is set by aurscan's own yay hook block so --prebuild knows the
+// UpgradeSelect half of the skip mechanism is installed alongside it. paru
+// identifies itself by the PKGBASE it exports to PreBuildCommand.
+const envHelper = "AURSCAN_HELPER"
+
+// recordSkip handles [s]kip at the build-time prompt (#94). The current run
+// stops either way — yay and paru both abort the whole transaction when the
+// hook fails, and neither can drop one package from it — so what differs is
+// what happens next time, and the message has to say so plainly.
+func recordSkip(out io.Writer, dir string) {
+	w := ui.TerminalWidth() - len(ui.IndentBody)
+	say := func(msg string) { fmt.Fprintln(out, ui.IndentBody+ui.WrapLine(msg, w, ui.IndentBody)) }
+
+	base, version, err := skip.SrcinfoVersion(dir)
+	if err != nil {
+		base, version = os.Getenv("PKGBASE"), os.Getenv("VERSION") // paru exports both
+	}
+
+	if os.Getenv(envHelper) != "yay" && os.Getenv("PKGBASE") != "" {
+		// paru: nothing would read the ledger, so do not pretend it helps.
+		fmt.Fprintln(out, "Build stopped; "+base+" not built.")
+		say("paru cannot leave out one package from a run already under way, and has no hook " +
+			"to exclude it next time. To update everything else now:")
+		fmt.Fprintln(out, ui.IndentBody+"  paru -Syu --ignore "+base)
+		return
+	}
+
+	if base == "" || version == "" {
+		fmt.Fprintln(out, "Build stopped. The skip could not be recorded: no readable .SRCINFO in "+dir+".")
+		return
+	}
+	if err := skip.Add(base, version); err != nil {
+		fmt.Fprintln(out, "Build stopped. The skip could not be recorded: "+err.Error())
+		return
+	}
+	fmt.Fprintf(out, "Skipped %s %s.\n", base, version)
+	say("yay cannot drop a package from a run already under way, so this run stops here. " +
+		"Run `yay -Syu` again: " + base + " will be left out until a new version is published, " +
+		"and that version will be scanned like any other. Undo with `aurscan --unskip " + base + "`.")
+	if os.Getenv(envHelper) != "yay" {
+		say("Your yay hook predates skip support and will not apply it: run `aurscan --install-yay-hook` once to update it.")
+	}
 }

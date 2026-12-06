@@ -80,7 +80,8 @@ func TestYayMajorParsing(t *testing.T) {
 
 func TestHookLuaContainsPrebuild(t *testing.T) {
 	lua := yayHookLua("/usr/local/bin/aurscan")
-	for _, want := range []string{"AURPostDownload", "--prebuild", "yay.abort", "event.data.dir", "os.execute"} {
+	for _, want := range []string{"AURPostDownload", "--prebuild", "yay.abort", "event.data.dir", "os.execute",
+		"AURSCAN_HELPER=yay", "UpgradeSelect", "--upgrade-select", "exclude"} {
 		if !strings.Contains(lua, want) {
 			t.Errorf("generated Lua missing %q", want)
 		}

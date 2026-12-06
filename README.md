@@ -218,7 +218,16 @@ On a clean verdict, `syay` chains to your real `$VISUAL`/`$EDITOR`, so your own 
 
 **paru** has a native `PreBuildCommand` hook. `aurscan --install-paru-hook` writes it to `~/.config/paru/paru.conf`; alternatively `alias paru=sparu` injects an ephemeral config (via `PARU_CONF`) that `Include`s your real `paru.conf`, so your own settings are preserved and never modified. Either way the scan runs once per package in its build directory, covering `-S`, interactive search, `-Syu`, AUR dependencies, and cached builds. A non-OK verdict makes paru abort. paru runs only one `PreBuildCommand` (the last one it reads), so if you already have one, both paths chain the scan in front of it — `aurscan --prebuild . && ( your-command )` — rather than replacing it; `--uninstall-paru-hook` restores your original line. A command that cannot be chained safely (for example one ending in a `#` comment) is refused and left unchanged.
 
-All three paths share one gate: a flagged package prints its verdict and prompts on the controlling terminal — abort, or type `INSTALL` to override — and with no terminal it fails closed.
+All three paths share one gate: a flagged package prints its verdict and prompts on the controlling terminal — abort, or type `INSTALL` to override — and with no terminal it fails closed. `INSTALL` approves that one package only: the hook runs once per package, so the next one is still scanned and, if flagged, asked about on its own.
+
+**Skipping one package** ([#94](https://github.com/manticore-projects/aurscan/issues/94)). The prompt also offers `[s]kip`. Neither yay nor paru can drop a single package from a run already under way: both run the hook for every package before building anything, and any failure aborts the whole run. So a skip cannot continue the current run, and the prompt says so. What it does:
+
+- **yay v13 hook:** the skip is recorded for that package *at that version*, the run stops, and the hook's `UpgradeSelect` handler leaves the package out of the next `yay -Syu` — before anything is downloaded. When a new version is published the skip lapses and the new version is scanned like any other. VCS (`-git`) packages have no version to pin to, so their skip holds until you remove it. `aurscan --skipped` lists skips, `aurscan --unskip <pkgbase>` removes one. Skips only apply to upgrades: yay has no equivalent event for `yay -S`.
+- **Same-run skip, opt-in:** with `AURSCAN_SELECT_SCAN=1`, the `UpgradeSelect` handler also scans every AUR upgrade from its AUR snapshot before download, and asks about each flagged one: skip it, keep it for the build-time check, or quit. A skip there takes effect in the same run. The cost: every upgrade is scanned twice, because the build-time scan also sees the downloaded sources and so is a different input — roughly double the model calls. Packages you keep still go through the normal build-time gate; this step never approves anything.
+- **paru:** no hook exists that can exclude a package, so `[s]kip` stops the build and prints the `paru -Syu --ignore <pkgbase>` command to re-run with. Nothing is recorded.
+- **`syay`:** yay passes every PKGBUILD to the editor hook in one call, so there is nothing per-package to skip and the prompt does not offer it. Use the v13 hook.
+
+If you installed the yay hook before this version, run `aurscan --install-yay-hook` once to add the `UpgradeSelect` handler.
 
 ## Authentication
 
@@ -448,6 +457,7 @@ aurscan --debug --score ./PKGBUILD
 | `AURSCAN_PROMPT_CACHE_TTL` | `5m` | `1h` = keep the cached prompt for an hour at twice the write price. Worth it only when scans are minutes apart |
 | `AURSCAN_RULES_ONLY` | — | `1` = static rules only, never call a model |
 | `AURSCAN_REQUIRE_LLM` | — | `1` = a scan with no LLM backend available is SUSPICIOUS (failed), never `OK`. Guards against a backend that silently disappears from the hook environment. Contradicts `AURSCAN_RULES_ONLY=1`; setting both is a startup error |
+| `AURSCAN_SELECT_SCAN` | — | `1` = with the yay v13 hook, also scan AUR upgrades at selection time so a flagged one can be skipped in the same run. Scans each upgrade twice (see *Skipping one package*) |
 | `AURSCAN_STRICT_FLOOR` | — | `1` = any critical static hit prevents an `OK` verdict, not only the non-overridable ones |
 | `AURSCAN_FETCH_REMOTE` | — | `1` = retrieve the scripts the package pipes into a shell and include them as labelled evidence. **Off by default**: it contacts hosts the package chooses. Retrieved content can only raise a verdict, never clear one |
 | `AURSCAN_NO_CACHE` | — | `1` = disable the verdict cache (no read, no write) |
