@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -114,7 +115,7 @@ func (b Backend) ModelID() string {
 	case "openai":
 		return nz(b.Model, os.Getenv("AURSCAN_OPENAI_MODEL"))
 	case "codex":
-		return nz(b.Model, os.Getenv("AURSCAN_CODEX_MODEL"))
+		return codexModel(b)
 	case "claude":
 		return nz(b.Model, os.Getenv("AURSCAN_MODEL"))
 	case "cmd":
@@ -411,7 +412,7 @@ func parseClaudeEnvelope(raw string, estIn int) (string, Usage, bool) {
 }
 
 func callCodexCLI(ctx context.Context, be Backend, instructions, content string, estIn int) (string, Usage, error) {
-	args := []string{
+	base := []string{
 		"exec",
 		"--skip-git-repo-check",
 		"--ephemeral",
@@ -419,9 +420,9 @@ func callCodexCLI(ctx context.Context, be Backend, instructions, content string,
 		"--sandbox", "read-only",
 		"--color", "never",
 	}
-	model := nz(be.Model, os.Getenv("AURSCAN_CODEX_MODEL"))
-	if model != "" {
-		args = append(args, "--model", model)
+	model := codexModel(be)
+	if pinned := nz(be.Model, os.Getenv("AURSCAN_CODEX_MODEL")); pinned != "" {
+		base = append(base, "--model", pinned)
 	}
 	// NOTE (discussion #56): `codex exec` exposes no temperature/seed knob and
 	// drives a reasoning model, so this backend cannot be made reproducible the
@@ -429,23 +430,136 @@ func callCodexCLI(ctx context.Context, be Backend, instructions, content string,
 	// for reproducible verdicts prefer the api backend (temperature 0) or a
 	// local openai model with a fixed seed. The verdict cache still gives
 	// same-input/same-output on re-runs regardless of backend.
-	args = append(args, instructions)
-
-	c := exec.CommandContext(ctx, "codex", args...)
-	c.Stdin = strings.NewReader(content)
-	var out, errb bytes.Buffer
-	c.Stdout, c.Stderr = &out, &errb
-	if err := c.Run(); err != nil {
-		dbgBlock("codex stderr", errb.String())
-		return "", Usage{}, fmt.Errorf("codex CLI failed: %s", lastN(errb.String(), 500))
+	run := func(args []string) (string, string, error) {
+		c := exec.CommandContext(ctx, "codex", append(args, instructions)...)
+		c.Stdin = strings.NewReader(content)
+		var out, errb bytes.Buffer
+		c.Stdout, c.Stderr = &out, &errb
+		err := c.Run()
+		return out.String(), errb.String(), err
 	}
-	// The Codex CLI exposes neither token counts nor cost on stdout, so both
-	// are estimates. When the model is known (per-backend model= or
-	// AURSCAN_CODEX_MODEL) — or AURSCAN_PRICE_IN/OUT is set — an estimated
-	// API-equivalent cost is shown as "~$…"; otherwise "cost n/a" (issue #52).
-	text := out.String()
-	u := priceUsage(Usage{In: estIn, Out: estimateTokens(text), Estimated: true}, model)
-	return text, u, nil
+
+	// --json yields real token counts (turn.completed) and the final message
+	// (item.completed, agent_message) instead of a bare transcript (#52).
+	stdout, stderr, err := run(append(append([]string{}, base...), "--json"))
+	if err != nil && strings.Contains(stderr, "--json") {
+		// An older Codex CLI that does not know --json: plain mode, estimated.
+		dbg("codex CLI rejected --json; retrying in plain mode")
+		stdout, stderr, err = run(base)
+	}
+	if err != nil {
+		dbgBlock("codex stderr", stderr)
+		return "", Usage{}, fmt.Errorf("codex CLI failed: %s", lastN(stderr, 500))
+	}
+	if text, u, ok := parseCodexJSONL(stdout); ok {
+		return text, priceUsage(u, model), nil
+	}
+	// Not an event stream: plain transcript (old CLI, or a wrapper). Treat
+	// stdout as the model text and estimate, as before.
+	u := priceUsage(Usage{In: estIn, Out: estimateTokens(stdout), Estimated: true}, model)
+	return stdout, u, nil
+}
+
+// parseCodexJSONL reads `codex exec --json` output: one JSON event per line.
+// It returns the last agent message and the usage reported with
+// turn.completed. ok is false when stdout is not such a stream or carries no
+// agent message.
+//
+// Codex follows the OpenAI convention: input_tokens INCLUDES the cached part,
+// so the uncached share is input − cached; aurscan's Usage keeps them apart
+// so priceUsage bills the cached share at the cache rate.
+func parseCodexJSONL(stdout string) (string, Usage, bool) {
+	type event struct {
+		Type string `json:"type"`
+		Item struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"item"`
+		Usage *struct {
+			Input  int `json:"input_tokens"`
+			Cached int `json:"cached_input_tokens"`
+			Output int `json:"output_tokens"`
+		} `json:"usage"`
+	}
+	var text string
+	var u Usage
+	sawEvent, sawUsage := false, false
+	for _, line := range strings.Split(stdout, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var ev event
+		if json.Unmarshal([]byte(line), &ev) != nil || ev.Type == "" {
+			continue
+		}
+		switch {
+		case ev.Type == "item.completed" && ev.Item.Type == "agent_message":
+			sawEvent = true
+			text = ev.Item.Text
+		case ev.Type == "turn.completed" && ev.Usage != nil:
+			sawEvent, sawUsage = true, true
+			cached := ev.Usage.Cached
+			if cached > ev.Usage.Input {
+				cached = ev.Usage.Input
+			}
+			u = Usage{In: ev.Usage.Input - cached, CacheRead: cached, Out: ev.Usage.Output}
+		case strings.HasPrefix(ev.Type, "thread.") || strings.HasPrefix(ev.Type, "turn.") || strings.HasPrefix(ev.Type, "item."):
+			sawEvent = true
+		}
+	}
+	if !sawEvent || strings.TrimSpace(text) == "" {
+		return "", Usage{}, false
+	}
+	if !sawUsage {
+		u = Usage{In: 0, Out: estimateTokens(text), Estimated: true}
+	}
+	return text, u, true
+}
+
+// codexModel is the model Codex will use: the pinned one (llmN.conf model= or
+// AURSCAN_CODEX_MODEL), else the top-level `model =` in Codex's own
+// config.toml. Without it, a scan with an unpinned Codex had no price and
+// showed "cost n/a" even with real token counts (#52). It also keys the
+// verdict cache, so changing the model in config.toml re-scans.
+func codexModel(be Backend) string {
+	if m := nz(be.Model, os.Getenv("AURSCAN_CODEX_MODEL")); m != "" {
+		return m
+	}
+	home := os.Getenv("CODEX_HOME")
+	if home == "" {
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		home = filepath.Join(h, ".codex")
+	}
+	data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			break // only the top-level key; profiles are not resolved
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) != "model" {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		if len(v) > 0 && (v[0] == '"' || v[0] == '\'') {
+			if end := strings.IndexByte(v[1:], v[0]); end >= 0 {
+				return v[1 : end+1] // quoted string; anything after it is a comment
+			}
+			return ""
+		}
+		if i := strings.IndexByte(v, '#'); i >= 0 {
+			v = v[:i]
+		}
+		return strings.TrimSpace(v)
+	}
+	return ""
 }
 
 func callAPI(ctx context.Context, be Backend, instructions, content string) (string, Usage, error) {

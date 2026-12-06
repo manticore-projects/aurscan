@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Codex scans show real token counts and a cost** (#52). The Codex
+  backend now runs `codex exec --json` and reads the final message and the
+  `turn.completed` usage (cached input billed at the cache rate) instead of
+  estimating from the transcript. With no model pinned, the price comes from
+  the top-level `model =` in Codex's own `config.toml` (`$CODEX_HOME`, else
+  `~/.codex`); profiles are not resolved. A CLI too old for `--json` is
+  retried in plain mode and estimated as before. The model read from
+  `config.toml` also keys the verdict cache, so Codex users rescan once.
+
 ## [0.11.0] - 2026-12-06
 
 ### Upgrade notes
