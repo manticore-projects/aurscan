@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `AURSCAN_RULES_ONLY=1` or `--rules-only` is a startup error. The
   default is unchanged.
 
+- **OpenCode Zen / Go documented** (#78): reachable through the existing
+  `openai` backend with an `llmN.conf` entry. There is no `opencode` CLI or
+  ACP backend: both expose a tool-using agent, and aurscan would run it
+  inside the package's build directory.
+
 ### Fixed
 - **Hex byte strings in a `.patch` no longer read as an obfuscated payload**
   (#94). `OBF-003` (four or more `\xNN` escapes) matched C test vectors in

@@ -266,6 +266,20 @@ temperature = 1.0      # Gemma is trained for temperature 1.0
 max_tokens  = 32000    # reasoning is counted against the budget
 ```
 
+**OpenCode Zen / OpenCode Go** ([#78](https://github.com/manticore-projects/aurscan/issues/78)) need no dedicated backend. Their models are served over an OpenAI-compatible `/chat/completions` endpoint, so the `openai` backend reaches them with your OpenCode API key:
+
+```ini
+# ~/.config/aurscan/llm1.conf — a model from your OpenCode plan
+backend = openai
+url     = https://opencode.ai/zen/v1/chat/completions
+model   = <model id as listed in your OpenCode console>
+api_key = <your OpenCode API key>
+```
+
+The URL above is the Zen endpoint as it appears in OpenCode's own source. Go-plan keys may use a different base path; take it from your OpenCode console. Not tested against every model in either catalogue: a small model that cannot follow the checklist output format will fail to parse, and aurscan then falls through to the next backend or fails closed.
+
+aurscan deliberately does **not** drive the `opencode` CLI itself, and does not speak ACP. Both are agent interfaces: the model can call tools (shell, file reads, web fetch), and the CLI runs in the current directory — for aurscan, the hostile package's build directory, holding text that may be written to steer the model. The Claude Code and Codex backends are agents too, which is why Codex is run with `--sandbox read-only` and why a plain endpoint is the option to prefer when you have the choice; adding a third agent integration would widen that surface. A plain completion endpoint has no tools to misuse, so a successful prompt injection can at worst produce a wrong verdict, which the deterministic floor still bounds.
+
 - **Values are literal:** don't quote them, and a `#`/`;` starts a comment only at the start of a line (not inline).
 - **Secrets:** prefer environment variables. If you put `api_key` in a file, `chmod 600` it — aurscan warns on startup when such a file is group- or other-readable.
 - **Latency:** each backend gets its own full `AURSCAN_TIMEOUT`, so a K-entry chain can take up to K × that budget if backends *stall* (an `openai` entry with a `fallback` URL counts as two); lower `AURSCAN_TIMEOUT` for long chains.
