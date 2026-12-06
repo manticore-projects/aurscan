@@ -412,7 +412,7 @@ The build-time prompt in the yay v13 and paru hooks reads differently: type `INS
 
 Buffered keystrokes are flushed right before the prompt, so mashing <kbd>Enter</kbd> through earlier yay/paru prompts can never auto-answer the decision.
 
-**Exit codes:** `0` clean/approved · `1` suspicious-abort · `2` malicious-abort · `3` operational error.
+**Exit codes:** `0` clean/approved · `1` suspicious-abort · `2` malicious-abort · `3` operational error — including a run where no target could be scanned, such as a name the AUR does not know. A missing name among other packages is listed as not scanned and blocks the run; it never counts as clean. An existing file is always treated as a path: `aurscan ./PKGBUILD` scans that package directory.
 
 ### Script integration
 

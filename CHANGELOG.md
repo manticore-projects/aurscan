@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A name the AUR does not know is no longer reported clean** (#68). It
+  printed `[ OK ]`, "All scanned packages look clean" and exited 0 although
+  nothing was scanned. A miss is now a failed scan: alone, it is an
+  operational error (exit 3); among other packages it is listed as "not
+  scanned" and blocks the run. This is deliberately not #67's `SKIPPED`:
+  that is a skip the user chose, this one nobody did. An existing file
+  argument is always a path now — `aurscan PKGBUILD` scans its package
+  directory instead of looking up a package called "PKGBUILD". A failed
+  scan shows "scan incomplete" instead of "confidence 0%".
 - **Codex scans show real token counts and a cost** (#52). The Codex
   backend now runs `codex exec --json` and reads the final message and the
   `turn.completed` usage (cached input billed at the cache rate) instead of

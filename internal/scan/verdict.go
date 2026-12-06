@@ -104,6 +104,9 @@ type Result struct {
 	// not be read. Makepkg artifacts and remote fetches are not repository
 	// files and are not counted.
 	Reviewed, Data, Unread int
+	// NotFound marks a name the AUR does not know: nothing was fetched or
+	// scanned (#68). Always Failed, never OK.
+	NotFound bool
 }
 
 func failClosed(why string) Verdict {

@@ -253,6 +253,15 @@ func main() {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"nothing scanned")
 		os.Exit(3)
 	}
+	// Every target was a name the AUR does not know (#68): nothing was
+	// scanned, which is an operational error (exit 3), not a verdict. A miss
+	// among other packages stays in the list and blocks the gate.
+	if allNotFound(results) {
+		for _, r := range results {
+			fmt.Fprintln(os.Stderr, ui.Red("error: ")+r.Pkg+": not found in the AUR; nothing was scanned")
+		}
+		os.Exit(3)
+	}
 	if ui.Gate(results, false) {
 		os.Exit(0)
 	}
@@ -278,11 +287,41 @@ func updateCheck() []scan.Result {
 	return aur.ScanRecursive(pending, ui.Progress)
 }
 
+func allNotFound(results []scan.Result) bool {
+	for _, r := range results {
+		if !r.NotFound {
+			return false
+		}
+	}
+	return len(results) > 0
+}
+
 func scanArgs(args []string) []scan.Result {
 	var results []scan.Result
 	var names []string
 	for _, a := range args {
-		if fi, err := os.Stat(a); err == nil && fi.IsDir() {
+		fi, statErr := os.Stat(a)
+		if statErr == nil && fi.Mode().IsRegular() {
+			// An existing file is a path, never an AUR name (#68). A file named
+			// PKGBUILD means its package directory, so .install scriptlets and
+			// patches next to it are scanned too; any other file is read as a
+			// PKGBUILD on its own, like --score.
+			if filepath.Base(a) == "PKGBUILD" {
+				a = filepath.Dir(a)
+				fi, statErr = os.Stat(a)
+			} else {
+				name, files, err := collectOne(a)
+				if err != nil {
+					results = append(results, scan.Result{Pkg: name, Failed: true,
+						V: scan.Verdict{Verdict: "SUSPICIOUS", Summary: err.Error() + " (fail-closed)"}})
+					continue
+				}
+				ui.Progress(name, len(files))
+				results = append(results, pipeline.Run(name, files, ""))
+				continue
+			}
+		}
+		if statErr == nil && fi.IsDir() {
 			abs, _ := filepath.Abs(a)
 			name := filepath.Base(abs)
 			files, err := scan.CollectDir(a)

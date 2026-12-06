@@ -115,6 +115,12 @@ func VerdictMeta(r scan.Result) string {
 			}
 			parts = append(parts, m)
 		}
+	} else if r.NotFound {
+		parts = append(parts, "not scanned")
+	} else if r.Failed && len(r.V.Checks) == 0 {
+		// A scan that did not complete has no evidence to grade; "confidence
+		// 0%" next to a blocked build read as a contradiction.
+		parts = append(parts, "scan incomplete")
 	} else {
 		parts = append(parts, fmt.Sprintf("confidence %.0f%%", r.V.Confidence))
 	}

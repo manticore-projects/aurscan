@@ -223,15 +223,22 @@ func ScanRecursive(roots []string, onScan func(pkg string, nfiles int)) []scan.R
 		files, found, err := FetchSnapshot(pkgbase)
 		if err != nil {
 			results = append(results, scan.Result{
-				Pkg: pkg,
-				V:   scan.Verdict{Verdict: "SUSPICIOUS", Summary: "Could not fetch AUR snapshot: " + err.Error() + " (fail-closed)"},
+				Pkg:    pkg,
+				V:      scan.Verdict{Verdict: "SUSPICIOUS", Summary: "Could not fetch AUR snapshot: " + err.Error() + " (fail-closed)"},
+				Failed: true,
 			})
 			continue
 		}
 		if !found {
+			// Nothing was scanned, and nobody chose to skip it (#68). That is a
+			// failed scan, not a clean one: it must not auto-pass, print "all
+			// clean" or exit 0. Distinct from a user-chosen skip
+			// (AURSCAN_DISABLE, #67), which may pass by design.
 			results = append(results, scan.Result{
-				Pkg: pkg,
-				V:   scan.Verdict{Verdict: "OK", Summary: "not found in AUR (skipped)"},
+				Pkg:      pkg,
+				V:        scan.Verdict{Verdict: "SUSPICIOUS", Summary: "not found in the AUR: nothing was scanned (fail-closed)"},
+				Failed:   true,
+				NotFound: true,
 			})
 			continue
 		}
