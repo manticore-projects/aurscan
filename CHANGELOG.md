@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-06
+
+### Upgrade notes
+- Nothing to reconfigure. Codex users rescan once: the model read from
+  Codex's `config.toml` is now part of the verdict-cache key.
+- Scripts: a target the AUR does not know now exits 3 (was 0 with OK).
+
 ### Fixed
 - **A name the AUR does not know is no longer reported clean** (#68). It
   printed `[ OK ]`, "All scanned packages look clean" and exited 0 although
@@ -1237,7 +1244,8 @@ confusion as a property of the package.
 - Makefile, installer with update/uninstall, AUR `PKGBUILD`, and CI that
   attaches UPX-packed release artifacts on tags.
 
-[Unreleased]: https://github.com/manticore-projects/aurscan/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/manticore-projects/aurscan/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/manticore-projects/aurscan/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/manticore-projects/aurscan/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/manticore-projects/aurscan/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/manticore-projects/aurscan/compare/v0.9.2...v0.9.3
