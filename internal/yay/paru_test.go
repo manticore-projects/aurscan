@@ -9,15 +9,12 @@ import (
 )
 
 func TestInstallParuHookIdempotent(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Setenv("PARU_CONF", "")
-	conf := filepath.Join(dir, "paru", "paru.conf")
-	os.MkdirAll(filepath.Dir(conf), 0o755)
+	// Hermetic: the real /etc/paru.conf may already run a gate or a hook.
+	conf, _ := paruTestEnv(t)
 	os.WriteFile(conf, []byte("[options]\nBottomUp\n"), 0o644)
 
 	for i := 0; i < 2; i++ {
-		if _, _, err := InstallParuHook(); err != nil {
+		if _, err := InstallParuHook(); err != nil {
 			t.Fatalf("install %d: %v", i, err)
 		}
 	}
@@ -52,10 +49,11 @@ func TestInstallParuHookPreservesSystemConfigViaInclude(t *testing.T) {
 	systemParuConf = sysConf
 	defer func() { systemParuConf = old }()
 
-	path, _, err := InstallParuHook()
+	res, err := InstallParuHook()
 	if err != nil {
 		t.Fatal(err)
 	}
+	path := res.Path
 	data, _ := os.ReadFile(path)
 	s := string(data)
 	if !strings.Contains(s, "PreBuildCommand") {
@@ -66,7 +64,7 @@ func TestInstallParuHookPreservesSystemConfigViaInclude(t *testing.T) {
 		t.Fatalf("system config not preserved via Include:\n%s", s)
 	}
 	// Idempotent.
-	if _, _, err := InstallParuHook(); err != nil {
+	if _, err := InstallParuHook(); err != nil {
 		t.Fatal(err)
 	}
 	data2, _ := os.ReadFile(path)
@@ -98,12 +96,12 @@ func TestInstallParuHookChainsUserPreBuildInPlace(t *testing.T) {
 	orig := "[options]\nBottomUp\n\n[bin]\nPreBuildCommand = /home/ravi/bin/hook $PKGBASE $VERSION\n"
 	os.WriteFile(userConf, []byte(orig), 0o644)
 
-	_, chained, err := InstallParuHook()
+	res, err := InstallParuHook()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chained != "/home/ravi/bin/hook $PKGBASE $VERSION" {
-		t.Fatalf("chained = %q", chained)
+	if chained := res.Chained; chained != "/home/ravi/bin/hook $PKGBASE $VERSION" {
+		t.Fatalf("chained = %q", res.Chained)
 	}
 	site, ok := effectivePreBuild(paruLoadOrder()...)
 	if !ok {
@@ -117,7 +115,7 @@ func TestInstallParuHookChainsUserPreBuildInPlace(t *testing.T) {
 		t.Fatalf("[bin] appears %d times; in-place rewrite should not add a section:\n%s", n, data)
 	}
 
-	if _, _, err := InstallParuHook(); err != nil { // idempotent
+	if _, err := InstallParuHook(); err != nil { // idempotent
 		t.Fatal(err)
 	}
 	if _, changed, err := UninstallParuHook(); err != nil || !changed {
@@ -136,7 +134,7 @@ func TestInstallParuHookChainsSystemPreBuild(t *testing.T) {
 	os.WriteFile(sysConf, []byte("[bin]\nPreBuildCommand = notify-send built\n"), 0o644)
 	os.WriteFile(userConf, []byte("[options]\nBottomUp\n"), 0o644)
 
-	if _, _, err := InstallParuHook(); err != nil {
+	if _, err := InstallParuHook(); err != nil {
 		t.Fatal(err)
 	}
 	site, _ := effectivePreBuild(paruLoadOrder()...)
@@ -170,7 +168,7 @@ func TestInstallParuHookRefusesUnchainable(t *testing.T) {
 	userConf, _ := paruTestEnv(t)
 	orig := "[bin]\nPreBuildCommand = /usr/bin/hook # my notifier\n"
 	os.WriteFile(userConf, []byte(orig), 0o644)
-	if _, _, err := InstallParuHook(); err == nil {
+	if _, err := InstallParuHook(); err == nil {
 		t.Fatal("expected an error for a hook that cannot be chained")
 	}
 	data, _ := os.ReadFile(userConf)
@@ -189,5 +187,22 @@ func TestEffectivePreBuildFollowsInclude(t *testing.T) {
 	site, ok := effectivePreBuild(main)
 	if !ok || site.Cmd != "from-include" || site.File != inc {
 		t.Fatalf("effective = %+v ok=%v, want from-include in %s", site, ok, inc)
+	}
+}
+
+// A gate already configured system-wide: nothing is written, and the result
+// says so instead of claiming an install into /etc/paru.conf.
+func TestInstallParuHookAlreadyInSystemConfig(t *testing.T) {
+	userConf, sysConf := paruTestEnv(t)
+	os.WriteFile(sysConf, []byte("[bin]\nPreBuildCommand = /usr/bin/aurscan --prebuild .\n"), 0o644)
+	res, err := InstallParuHook()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Already || res.Path != sysConf {
+		t.Fatalf("res = %+v, want Already in %s", res, sysConf)
+	}
+	if fileExists(userConf) {
+		t.Fatal("wrote a user config although the gate was already active")
 	}
 }

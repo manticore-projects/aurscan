@@ -134,30 +134,41 @@ func userParuConf() string {
 //     new [bin] section at the end of the user config carries the chained
 //     command, and removing it lets the original apply again.
 //
-// Idempotent: a second run is a no-op. Returns the path written and the user
-// command that was chained, if any.
-func InstallParuHook() (path, chained string, err error) {
+// Idempotent: a second run is a no-op.
+func InstallParuHook() (ParuHookResult, error) {
+	path, chained, already, err := installParuHook()
+	return ParuHookResult{Path: path, Chained: chained, Already: already}, err
+}
+
+// ParuHookResult reports what InstallParuHook did.
+type ParuHookResult struct {
+	Path    string // file written, or the file that already holds a gate
+	Chained string // the user's own PreBuildCommand now run after the scan, if any
+	Already bool   // nothing written: a PreBuildCommand already runs the gate
+}
+
+func installParuHook() (path, chained string, already bool, err error) {
 	userConf := userParuConf()
 	if userConf == "" {
-		return "", "", fmt.Errorf("cannot determine user config dir")
+		return "", "", false, fmt.Errorf("cannot determine user config dir")
 	}
 
 	// Already installed?
 	if data, err := os.ReadFile(userConf); err == nil && strings.Contains(string(data), hookMarker) {
-		return userConf, "", nil
+		return userConf, "", true, nil
 	}
 
 	site, has := effectivePreBuild(paruLoadOrder()...)
 	if has && isAurscanHook(site.Cmd) {
 		// A hand-written hook already runs the gate; adding ours would scan twice.
-		return site.File, "", nil
+		return site.File, "", true, nil
 	}
 
 	line := prebuildLine()
 	if has {
 		cmd := chainedPreBuild(selfPath(), site.Cmd)
 		if err := checkShellSyntax(cmd); err != nil {
-			return "", "", fmt.Errorf("existing PreBuildCommand in %s:%d cannot be chained (%v); "+
+			return "", "", false, fmt.Errorf("existing PreBuildCommand in %s:%d cannot be chained (%v); "+
 				"left unchanged — combine it with `%s --prebuild .` by hand", site.File, site.Line+1, err, selfPath())
 		}
 		line = "PreBuildCommand = " + cmd
@@ -167,32 +178,32 @@ func InstallParuHook() (path, chained string, err error) {
 	if has && site.File == userConf {
 		data, err := os.ReadFile(userConf)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		lines := strings.Split(string(data), "\n")
 		orig := lines[site.Line]
 		lines[site.Line] = origMarker + orig + "\n" + hookMarker + "\n" + line
 		if err := os.WriteFile(userConf, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
-		return userConf, chained, nil
+		return userConf, chained, false, nil
 	}
 
 	if fileExists(userConf) {
 		// Append in place; the user's settings are preserved untouched.
 		f, err := os.OpenFile(userConf, os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
-			return "", "", err
+			return "", "", false, err
 		}
 		defer f.Close()
 		_, err = fmt.Fprintf(f, "\n[bin]\n%s\n%s\n", hookMarker, line)
-		return userConf, chained, err
+		return userConf, chained, false, err
 	}
 
 	// No user config yet. Create one, but if a system config exists, Include it
 	// first so paru still honours those settings (older paru reads only one).
 	if err := os.MkdirAll(filepath.Dir(userConf), 0o755); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	var b strings.Builder
 	b.WriteString(hookMarker + "\n")
@@ -201,9 +212,9 @@ func InstallParuHook() (path, chained string, err error) {
 	}
 	b.WriteString("[bin]\n" + line + "\n")
 	if err := os.WriteFile(userConf, []byte(b.String()), 0o644); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
-	return userConf, chained, nil
+	return userConf, chained, false, nil
 }
 
 // UninstallParuHook removes aurscan's lines from paru.conf. Returns true if it
