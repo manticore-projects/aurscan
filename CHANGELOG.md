@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A patch carrying raw binary test bytes is read, not reported as
+  unread.** `openssl-1.1`'s `CVE-2024-0727-2.patch` (3.9 KB) adds PKCS#12
+  fixtures whose bytes sit raw inside the diff; three lines contain NULs, so
+  the whole patch failed the binary test and the scan was reported
+  incomplete. A file named `*.patch`/`*.diff` that has the shape of a
+  unified diff is now kept, with each NUL shown as `␀`. Real binaries —
+  including binaries named `.patch` — are still treated as unread.
+
 ## [0.10.0] - 2026-12-06
 
 ### Upgrade notes

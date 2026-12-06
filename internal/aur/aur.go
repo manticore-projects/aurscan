@@ -152,28 +152,21 @@ func FetchSnapshot(pkgbase string) (scan.Files, bool, error) {
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, maxFileBytes+1))
-		if err != nil || !isTexty(data) {
+		if err != nil {
 			files[rel] = rules.OmittedContent
 			continue
 		}
-		files[rel] = string(data)
+		text, ok := rules.TextContent(rel, data)
+		if !ok {
+			files[rel] = rules.OmittedContent
+			continue
+		}
+		files[rel] = text
 		total += len(data)
 	}
 	return files, true, nil
 }
 
-func isTexty(b []byte) bool {
-	n := len(b)
-	if n > 4096 {
-		n = 4096
-	}
-	for _, c := range b[:n] {
-		if c == 0 {
-			return false
-		}
-	}
-	return true
-}
 
 var depRe = regexp.MustCompile(`(?m)^\s*(depends|makedepends|checkdepends)\s*=\s*(\S+)`)
 

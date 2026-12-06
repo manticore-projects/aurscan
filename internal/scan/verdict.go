@@ -494,11 +494,16 @@ func CollectDir(dir string) (Files, error) {
 			return nil
 		}
 		data, err := os.ReadFile(p)
-		if err != nil || !isTexty(data) {
+		if err != nil {
 			files[rel] = rules.OmittedContent
 			return nil
 		}
-		files[rel] = string(data)
+		text, ok := rules.TextContent(rel, data)
+		if !ok {
+			files[rel] = rules.OmittedContent
+			return nil
+		}
+		files[rel] = text
 		total += len(data)
 		return nil
 	})
