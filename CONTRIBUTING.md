@@ -118,3 +118,11 @@ packages, so its own prose has to survive being quoted by someone hostile:
 - Reformatting or renaming mixed into a behavioural change. Send those
   separately — they make the real diff unreviewable, and there is only one
   reviewer.
+
+## Automated review
+
+Pull requests get an automated first pass from CodeRabbit, configured in
+`.coderabbit.yaml`. It never blocks a merge and never requests changes. Treat
+its comments as suggestions: answer the ones that are right, say why when one
+is wrong, and do not rework a PR only to silence it. The maintainer's review is
+the one that counts.
