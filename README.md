@@ -195,7 +195,7 @@ On **yay older than v13**, alias the wrapper instead (it forces yay's edit step 
 alias yay=syay   # fish: funcsave yay   ·   bash/zsh: echo 'alias yay=syay' >> ~/.bashrc
 ```
 
-Each `--install-*-hook` is reversible with the matching `--uninstall-*-hook`, and both preserve any existing config. How and why this is the right interception point is explained next.
+Each `--install-*-hook` is reversible with the matching `--uninstall-*-hook`, and both preserve any existing config — including a `PreBuildCommand` you already had, which keeps running after a passing scan. Upgrading from an earlier aurscan with the yay hook? Run `--install-yay-hook` once more to pick up skip support. How and why this is the right interception point is explained next.
 
 ## How it hooks into yay and paru
 
@@ -220,7 +220,7 @@ On a clean verdict, `syay` chains to your real `$VISUAL`/`$EDITOR`, so your own 
 
 All three paths share one gate: a flagged package prints its verdict and prompts on the controlling terminal — abort, or type `INSTALL` to override — and with no terminal it fails closed. `INSTALL` approves that one package only: the hook runs once per package, so the next one is still scanned and, if flagged, asked about on its own.
 
-**Skipping one package** ([#94](https://github.com/manticore-projects/aurscan/issues/94)). The prompt also offers `[s]kip`. Neither yay nor paru can drop a single package from a run already under way: both run the hook for every package before building anything, and any failure aborts the whole run. So a skip cannot continue the current run, and the prompt says so. What it does:
+**Skipping one package** ([#94](https://github.com/manticore-projects/aurscan/issues/94)). The prompt also offers `[s]kip`. Neither yay nor paru can drop a single package from a run already under way: both run the hook for every package before building anything, and any failure aborts the whole run. So a skip cannot continue the current run, and the message after a skip says so. What it does:
 
 - **yay v13 hook:** the skip is recorded for that package *at that version*, the run stops, and the hook's `UpgradeSelect` handler leaves the package out of the next `yay -Syu` — before anything is downloaded. When a new version is published the skip lapses and the new version is scanned like any other. VCS (`-git`) packages have no version to pin to, so their skip holds until you remove it. `aurscan --skipped` lists skips, `aurscan --unskip <pkgbase>` removes one. Skips only apply to upgrades: yay has no equivalent event for `yay -S`.
 - **Same-run skip, opt-in:** with `AURSCAN_SELECT_SCAN=1`, the `UpgradeSelect` handler also scans every AUR upgrade from its AUR snapshot before download, and asks about each flagged one: skip it, keep it for the build-time check, or quit. A skip there takes effect in the same run. The cost: every upgrade is scanned twice, because the build-time scan also sees the downloaded sources and so is a different input — roughly double the model calls. Packages you keep still go through the normal build-time gate; this step never approves anything.
@@ -396,6 +396,8 @@ aurscan ./builddir          # scan a local build directory
 aurscan --update-check      # audit pending AUR updates without installing anything
 aurscan --gen-file          # write pending AUR updates to ./aurscan.paclist
 aurscan --scan-file         # scan packages listed in ./aurscan.paclist
+aurscan --skipped           # packages left out of yay upgrades after a [s]kip
+aurscan --unskip <pkgbase>  # stop leaving one out
 ```
 
 **Offline admin workflow.** For machines without an LLM backend, install aurscan and run `aurscan --gen-file`. That writes `./aurscan.paclist`, a structured list of pending AUR updates from `yay -Qua`. Copy that single file to your scanner machine and run `aurscan --scan-file`, which validates the file is aurscan-generated and scans the listed packages through the same recursive scanner as `--update-check`.
@@ -405,6 +407,8 @@ When a package is flagged:
 - **Abort** is the default. Pressing <kbd>Enter</kbd> is always safe.
 - **Report** drafts `/tmp/aurscan-report-<pkg>.txt` and offers to open your mail client to [`aurscan@manticore-projects.com`](mailto:aurscan@manticore-projects.com), where reports are aggregated and triaged before any upstream disclosure. It also reminds you to file an AUR deletion request, and **never sends anything automatically**.
 - **Continue** requires typing `INSTALL`, so nothing slips through by reflex.
+
+The build-time prompt in the yay v13 and paru hooks reads differently: type `INSTALL` to build this one package, `[s]kip` to leave it out (see [Skipping one package](#how-it-hooks-into-yay-and-paru)), or `[q]uit`.
 
 Buffered keystrokes are flushed right before the prompt, so mashing <kbd>Enter</kbd> through earlier yay/paru prompts can never auto-answer the decision.
 
@@ -549,6 +553,7 @@ An LLM is never perfectly deterministic, so the *same* PKGBUILD can otherwise ea
 - It is a heuristic, not a verifier. Build in a clean chroot when you can.
 - **Only the AUR repository is read.** Archives and git checkouts fetched by `source=()` are checksum-verified by makepkg and never opened, so a payload living in an upstream tree — including a masqueraded loader or an editor auto-run trigger — is outside what aurscan sees. `remote_source_unreviewed` says so on every affected scan.
 - `npm`, `bun`, `pip`, `go`, and `curl` are sometimes legitimate (Electron apps building from source, for instance), so expect occasional **false positives**. That is the safer direction to err.
+- **A skip cannot continue the run it was made in.** yay and paru abort the whole run when the hook refuses a package. A `[s]kip` takes effect on the next `yay -Syu` — or in the same run only with `AURSCAN_SELECT_SCAN=1`, which scans each upgrade twice. Under paru it amounts to an `--ignore` hint.
 - The wrapper enables yay's edit prompt for every AUR build. That is the price of seeing every script. Pass your own `--editor` and aurscan scans first, then chains to it.
 - **Shell deobfuscation is bash-grade.** `PKGBUILD` and `.install` are bash, which is exactly what the parser handles (it also understands POSIX `sh` and `mksh`). Two things stay out of its reach by nature: obfuscation hidden *inside another language* — a reverse shell split across a `python -c '…'` or `perl -e '…'` string — is not un-spliced by a shell parser (the embedded interpreter call is still seen; the model is the backstop for in-language tricks); and values that only exist at build time — `$(…)`, `${var}` taken from the environment, deeply nested `eval` — cannot be resolved by any static tool. A file the parser cannot read at all falls back to raw-text matching, so detection is never lost.
 
@@ -562,7 +567,8 @@ internal/rules/       deterministic static-rule catalog (offline pre-filter)
 internal/pipeline/    orchestrates rules -> reputation -> LLM, rules-only fallback
 internal/config/      user config + extra-instructions loader
 internal/ui/          colours, verdict printing, interactive gate, report
-internal/yay/         syay wrapper + edit-hook gate
+internal/skip/        skip ledger (packages left out of yay upgrades)
+internal/yay/         syay/sparu wrappers, edit-hook and prebuild gates, yay/paru hook installers
 packaging/PKGBUILD    publish aurscan to the AUR
 testdata/             sanitised firefox-patch-bin fixture (structure only)
 ```

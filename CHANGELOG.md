@@ -7,7 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-06
+
+### Upgrade notes
+- **yay v13 hook users:** run `aurscan --install-yay-hook` once. The managed
+  block in `init.lua` gains an `UpgradeSelect` handler; without it, `[s]kip`
+  is recorded but not applied.
+- No other configuration changes are needed. The default verdict behaviour,
+  exit codes and `--json` output are unchanged.
+
 ### Added
+- **Skip one package instead of aborting everything** (#94). The build-time
+  prompt offers `[s]kip`. yay and paru both abort the whole run when the
+  hook fails and cannot drop a single package mid-run, so the current run
+  still stops; with the yay v13 hook the skip is recorded for that version
+  and a new `UpgradeSelect` handler leaves the package out of the next
+  `yay -Syu`. The skip lapses when a new version is published (VCS packages:
+  until `aurscan --unskip`). Skips apply to upgrades only; yay has no
+  equivalent event for `yay -S`. `AURSCAN_SELECT_SCAN=1` additionally scans
+  upgrades before download so a skip takes effect in the same run, at the
+  cost of scanning each upgrade twice. Under paru `[s]kip` prints the
+  `--ignore` command; nothing is recorded. `syay` does not offer it. New:
+  `--skipped`, `--unskip`.
 - **`AURSCAN_REQUIRE_LLM=1`** (#98). With no LLM backend available, a scan
   normally falls back to static rules, and a package with no high-severity
   hit comes back `OK` at confidence 40. With this set, that result is
@@ -16,24 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MALICIOUS` floor is unchanged and static findings are kept. Combining it
   with `AURSCAN_RULES_ONLY=1` or `--rules-only` is a startup error. The
   default is unchanged.
-
-- **Skip one package instead of aborting everything** (#94). The build-time
-  prompt offers `[s]kip`. yay and paru both abort the whole run when the
-  hook fails and cannot drop a single package mid-run, so the current run
-  still stops; with the yay v13 hook the skip is recorded for that version
-  and a new `UpgradeSelect` handler leaves the package out of the next
-  `yay -Syu`. The skip lapses when a new version is published (VCS packages:
-  until `aurscan --unskip`). `AURSCAN_SELECT_SCAN=1` additionally scans
-  upgrades before download so a skip takes effect in the same run, at the
-  cost of scanning each upgrade twice. Under paru `[s]kip` prints the
-  `--ignore` command; nothing is recorded. New: `--skipped`, `--unskip`.
-  Existing yay hooks need `aurscan --install-yay-hook` once.
-- The build-time prompt now aborts when its terminal closes, instead of
-  re-prompting forever.
 - **OpenCode Zen / Go documented** (#78): reachable through the existing
-  `openai` backend with an `llmN.conf` entry. There is no `opencode` CLI or
-  ACP backend: both expose a tool-using agent, and aurscan would run it
-  inside the package's build directory.
+  `openai` backend with an `llmN.conf` entry. Not tested against every model
+  in those catalogues. There is no `opencode` CLI or ACP backend: both
+  expose a tool-using agent, and aurscan would run it inside the package's
+  build directory.
+- `.coderabbit.yaml` for automated PR review (#96). Advisory only: it never
+  requests changes and nothing in CI waits on it.
 
 ### Fixed
 - **Hex byte strings in a `.patch` no longer read as an obfuscated payload**
@@ -53,8 +63,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the original kept as a comment, and `--uninstall-paru-hook` restores
   it; a hook in `/etc/paru.conf` or an included file is left untouched and
   chained from the user config. A command that does not parse once chained
-  is refused at install time. `sparu` now also includes both the system and
-  the user config in its temporary config, not just the first that exists.
+  is refused at install time. When a `PreBuildCommand` already runs the
+  gate, nothing is written and the installer says so. `sparu` now also
+  includes both the system and the user config in its temporary config, not
+  just the first that exists.
+- The build-time prompt aborts when its terminal closes, instead of
+  re-prompting forever.
+- A failing Codex CLI reports the end of its stderr, where the error is,
+  instead of the startup banner that preceded it.
+
+### Changed
+- `mvdan.cc/sh/v3` (the shell parser behind command-scoped rules) 3.8.0 →
+  3.15.0.
+- CI: all GitHub Actions bumped to current releases, still pinned by commit
+  SHA. The three `github/codeql-action` steps are on one version and
+  Dependabot now bumps them together; separate bumps had broken the CodeQL
+  workflow (init 4.39.5 against analyze 4.38.3).
 
 ## [0.9.3] - 2026-11-02
 
@@ -1132,7 +1156,8 @@ confusion as a property of the package.
 - Makefile, installer with update/uninstall, AUR `PKGBUILD`, and CI that
   attaches UPX-packed release artifacts on tags.
 
-[Unreleased]: https://github.com/manticore-projects/aurscan/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/manticore-projects/aurscan/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/manticore-projects/aurscan/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/manticore-projects/aurscan/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/manticore-projects/aurscan/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/manticore-projects/aurscan/compare/v0.9.0...v0.9.1
