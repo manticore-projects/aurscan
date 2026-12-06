@@ -33,3 +33,11 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci(deps)"
+    # codeql-action's init, analyze and upload-sarif are one release: the
+    # analyze step refuses to run against a config written by a different
+    # init version. Bumping them in separate PRs broke the codeql workflow
+    # (init 4.39.5 vs analyze 4.38.3), so they move together.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"

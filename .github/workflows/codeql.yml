@@ -44,7 +44,7 @@ jobs:
           go-version-file: go.mod
 
       - name: initialise codeql
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v3
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: go
           # security-extended adds the lower-precision queries. On a codebase
@@ -59,6 +59,6 @@ jobs:
         run: go build -mod=vendor ./...
 
       - name: analyse
-        uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v3
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:go"
