@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default is unchanged.
 
 ### Fixed
+- **Hex byte strings in a `.patch` no longer read as an obfuscated payload**
+  (#94). `OBF-003` (four or more `\xNN` escapes) matched C test vectors in
+  `openssl-1.1`'s CVE backports, and the model reported the package
+  MALICIOUS at 90%. The rule is now limited to shell content (PKGBUILD,
+  `.install`, `.sh`/`.bash`), like the other content rules that describe
+  what a package does; `printf '\x..' | sh` still fires.
 - **`--install-paru-hook` and `sparu` no longer disable an existing
   `PreBuildCommand`** (#79). paru keeps only the last `PreBuildCommand` it
   reads, so the appended `[bin]` section silently replaced the user's hook.

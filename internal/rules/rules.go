@@ -727,6 +727,14 @@ var shellOnly = map[string]bool{
 	// environment. Python is not shell, and removing a variable is the
 	// opposite of manipulating it.
 	"ENV-001": true, "ENV-002": true,
+	// openssl-1.1 ships CVE backports whose C test vectors are byte strings:
+	// `"\0\0\xd8\x00" "\x80\x00\x00\x00"`. In a .patch to C source, `\xNN`
+	// runs are how test data, crypto constants and protocol bytes are written,
+	// and the hit read to the model as a decoded payload: MALICIOUS at 90% on
+	// a security update (#94). The threat this rule names is shell decoding
+	// hex into something it runs — `printf '\x..' | sh` — so it is scoped to
+	// shell. Compiled-in data is still in front of the model.
+	"OBF-003": true,
 }
 
 // installOnly lists rules that only make sense inside a scriptlet: in a

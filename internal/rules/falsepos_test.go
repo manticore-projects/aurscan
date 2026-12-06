@@ -84,3 +84,37 @@ func TestUnicodeFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+// #94: hex byte-string escapes in a .patch to C source are test vectors, not a
+// payload. The same escapes decoded in shell still fire.
+func TestIssue94HexInPatchIsNotObfuscation(t *testing.T) {
+	patch := `+static int test_unicode_range(void)
++{
++    const unsigned char univ_ok[] = "\0\0\0\0"
++                                    "\0\0\xd7\xff"
++                                    "\0\0\xe0\x00"
++                                    "\0\x10\xff\xff";
++    const unsigned char univ_bad[] = "\0\0\xd8\x00"
++                                     "\0\0\xdf\xff"
++                                     "\0\x11\x00\x00"
++                                     "\x80\x00\x00\x00"
++                                     "\xff\xff\xff\xff";
++    return 1;
++}
+`
+	for _, h := range Scan(map[string]string{"CVE-2025-69419-1.patch": patch}) {
+		if h.Code == "OBF-003" {
+			t.Fatalf("OBF-003 fired on C test vectors in a patch: %q", h.Snippet)
+		}
+	}
+	for _, file := range []string{"PKGBUILD", "x.install", "helper.sh"} {
+		hits := Scan(map[string]string{file: `printf '\x63\x75\x72\x6c\x20\x65' | sh`})
+		found := false
+		for _, h := range hits {
+			found = found || h.Code == "OBF-003"
+		}
+		if !found {
+			t.Errorf("OBF-003 no longer fires on hex decoded in %s", file)
+		}
+	}
+}
