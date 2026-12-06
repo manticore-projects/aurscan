@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-06
+
+### Upgrade notes
+- Nothing to reconfigure. Every package is rescanned once: the verdict-cache
+  version changed (v14).
+- Output changes scripts may notice: OK is a constant 95 in `--json`
+  (`--score` 98 instead of mostly 93); MALICIOUS from a non-overridable rule
+  is 99 (`--score` 0); findings may carry `static: true`; new check id
+  `binary_data_unreviewed` (info).
+
 ### Added
 - **`OBF-005` — decoded content executed** (critical, non-overridable).
   Text turned back from an encoding and handed straight to an interpreter:
@@ -24,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model; 55–80 for warnings only. Previously it counted findings, so a
   reverse shell and a borderline model judgement both showed 90%. A finding
   carries `static: true` in `--json` when a non-overridable rule produced
-  it; the model cannot set that flag. Verdict-cache version bumped to v14.
+  it; the model cannot set that flag.
 - **OK no longer shows a percentage.** The terminal prints how much of the
   packaging was reviewed instead, e.g. `packaging reviewed: 58 repository
   files + 5 binary data`. SUSPICIOUS and MALICIOUS keep their confidence.
@@ -46,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `install=` or local `source=()` references. Motivation: `openssl-1.1` was
   blocked because five DER test vectors (190–558 bytes) inside three
   committed tars were "not supplied", while the unread 15 MB upstream tarball
-  is info-tier. Verdict-cache version bumped to v13.
+  is info-tier.
 
 ### Fixed
 - A wrapped evidence quote prints as one aligned block. Continuation lines
@@ -1208,7 +1218,8 @@ confusion as a property of the package.
 - Makefile, installer with update/uninstall, AUR `PKGBUILD`, and CI that
   attaches UPX-packed release artifacts on tags.
 
-[Unreleased]: https://github.com/manticore-projects/aurscan/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/manticore-projects/aurscan/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/manticore-projects/aurscan/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/manticore-projects/aurscan/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/manticore-projects/aurscan/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/manticore-projects/aurscan/compare/v0.9.1...v0.9.2
