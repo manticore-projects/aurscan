@@ -7,7 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`OBF-005` — decoded content executed** (critical, non-overridable).
+  Text turned back from an encoding and handed straight to an interpreter:
+  `printf '\x63…' | sh`, `echo -e '\x..' | sh`, `base64 -d | bash`,
+  `xxd -r -p | sh`, `rev | sh`, `eval "$(… | base64 -d)"`,
+  `bash -c "$(printf '\x..')"`, `bash <(base64 -d …)`,
+  `sh <<< "$(…)"`, and Python/Perl/Ruby/Node reading stdin. Matched on the
+  parsed shell tree, in PKGBUILD, `.install` and `.sh` files. Hex escapes,
+  `base64 -d` and `eval` on their own (`OBF-001`–`003`) stay overridable:
+  each has honest uses, the combination does not.
+
 ### Changed
+- **Confidence for blocking verdicts grades the kind of evidence.** 99 when
+  a non-overridable rule fired; 85–95 for critical findings judged by the
+  model; 55–80 for warnings only. Previously it counted findings, so a
+  reverse shell and a borderline model judgement both showed 90%. A finding
+  carries `static: true` in `--json` when a non-overridable rule produced
+  it; the model cannot set that flag. Verdict-cache version bumped to v14.
 - **OK no longer shows a percentage.** The terminal prints how much of the
   packaging was reviewed instead, e.g. `packaging reviewed: 58 repository
   files + 5 binary data`. SUSPICIOUS and MALICIOUS keep their confidence.

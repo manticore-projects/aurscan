@@ -572,6 +572,12 @@ func Scan(files map[string]string) []Hit {
 				break
 			}
 		}
+		// OBF-005: decoded content handed to an interpreter (see decodeexec.go).
+		if isShell {
+			if ln := decodeExecLines(text); len(ln) > 0 {
+				add("OBF-005", "Decoded content executed", Critical, name, sourceLine(text, ln[0]))
+			}
+		}
 		// HOOK-001: an install scriptlet that backgrounds its work detaches
 		// from the pacman transaction — the install reports success while the
 		// payload keeps running, and (with output redirected to /dev/null)
@@ -785,6 +791,9 @@ var fatalCodes = map[string]bool{
 	// tell the difference — and which a fatal code would pre-empt.
 	"SHELL-001": true, "SHELL-002": true, "EXFIL-003": true,
 	"OBF-004": true, "UNI-001": true, "UNI-002": true,
+	// Decode-then-execute. Each half is legitimate alone (OBF-001/002/003 stay
+	// overridable); together they exist only to hide the command.
+	"OBF-005": true,
 	// attempts to steer the reviewer itself
 	"AI-001": true, "AI-002": true, "AI-003": true, "AI-004": true, "AI-005": true,
 	// Execution on directory entry / project open. An AUR repository is build
@@ -919,6 +928,7 @@ var checkIDFor = map[string]string{
 	"SHELL-001": "remote_code_exec",
 	"SHELL-002": "remote_code_exec",
 	"OBF-004":   "obfuscated_payload",
+	"OBF-005":   "obfuscated_payload",
 	"UNI-001":   "obfuscated_payload",
 	"UNI-002":   "obfuscated_payload",
 	"AI-001":    "prompt_injection",

@@ -455,6 +455,9 @@ func parseVerdictResult(raw string) (Verdict, bool) {
 	// and ignore any model-supplied verdict/confidence/summary/findings.
 	if parsed.Checks != nil {
 		checks := *parsed.Checks
+		for i := range checks {
+			checks[i].Static = false // only the rules layer may set it
+		}
 		verdict, findings, confidence, summary := deriveVerdict(checks)
 		dbg("parseVerdict: derived %s from %d checks (confidence %.0f)", verdict, len(checks), confidence)
 		return Verdict{

@@ -229,6 +229,7 @@ func toScanChecks(fcs []rules.FloorCheck) []scan.Check {
 			File:      fc.File,
 			Evidence:  fc.Evidence,
 			Note:      fc.Note,
+			Static:    true,
 		})
 	}
 	return out
@@ -283,6 +284,7 @@ func rulesOnlyVerdict(pkg string, hits []rules.Hit, note string) scan.Result {
 	switch {
 	case rules.Floor(hits, StrictFloor()) == "MALICIOUS":
 		v.Verdict = "MALICIOUS"
+		v.Confidence = 99 // a non-overridable rule fired; same band as with a model
 		v.Summary = "Static rules matched non-overridable patterns (" + note + ")."
 	case rules.Worst(hits) == rules.Critical || rules.Worst(hits) == rules.High:
 		v.Verdict = "SUSPICIOUS"

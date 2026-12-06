@@ -34,6 +34,12 @@ type Check struct {
 	File      string `json:"file"`
 	Evidence  string `json:"evidence"`
 	Note      string `json:"note"`
+	// Static marks a check produced by a non-overridable static rule (the
+	// floor), never by the model. It is what lets confidence tell "a rule with
+	// no benign form fired" apart from "the model judged this critical".
+	// parseVerdictResult clears it on everything the model returns, so text in
+	// a package cannot promote its own finding.
+	Static bool `json:"static,omitempty"`
 }
 
 // checkDef fixes the severity and canonical description of one checklist item.
@@ -485,7 +491,7 @@ func confinePinnedDeps(checks []Check) []Check {
 func deriveVerdict(checks []Check) (verdict string, findings []Finding, confidence float64, summary string) {
 	checks = collapsePerPackage(confinePinnedDeps(confineIncompleteScan(
 		resolveArmedTwins(resolveHedges(checks)))))
-	var nCrit, nWarn, nInfo int
+	var nCrit, nWarn, nInfo, nFloor int
 	for _, c := range checks {
 		if !c.Triggered {
 			continue
@@ -497,6 +503,9 @@ func deriveVerdict(checks []Check) (verdict string, findings []Finding, confiden
 		switch def.Severity {
 		case "critical":
 			nCrit++
+			if c.Static {
+				nFloor++
+			}
 		case "warning":
 			nWarn++
 		default:
@@ -541,16 +550,26 @@ func deriveVerdict(checks []Check) (verdict string, findings []Finding, confiden
 	default:
 		verdict = "OK"
 	}
-	confidence = deriveConfidence(verdict, nCrit, nWarn, nInfo)
+	confidence = deriveConfidence(verdict, nCrit, nWarn, nFloor)
 	summary = synthSummary(verdict, nCrit, nWarn, nInfo)
 	return verdict, findings, confidence, summary
 }
 
 // deriveConfidence returns a deterministic confidence consistent with
 // TrustScore's convention (for OK, higher = safer; for SUSPICIOUS/MALICIOUS,
-// higher = more certain it is bad). It is a function of the finding counts only,
+// higher = more certain it is bad). It depends only on which findings fired,
 // so it never wanders between runs.
-func deriveConfidence(verdict string, nCrit, nWarn, nInfo int) float64 {
+//
+// For a blocking verdict it grades the KIND of evidence, not just its count,
+// so the number answers "could be" versus "certain":
+//
+//	99      a non-overridable rule fired: a behaviour with no benign form
+//	85–95   critical findings judged by the model
+//	55–80   warnings only: worth reviewing, not evidence of fraud
+//
+// The bands are a chosen scale, not a measured probability; nothing in
+// aurscan is calibrated against a labelled corpus, and the README says so.
+func deriveConfidence(verdict string, nCrit, nWarn, nFloor int) float64 {
 	clamp := func(v, lo, hi int) int {
 		if v < lo {
 			return lo
@@ -570,9 +589,12 @@ func deriveConfidence(verdict string, nCrit, nWarn, nInfo int) float64 {
 		// value survives only for --score and --json.
 		return 95
 	case "SUSPICIOUS":
-		return float64(clamp(55+10*(nWarn-1), 50, 90))
+		return float64(clamp(55+10*(nWarn-1), 55, 80))
 	case "MALICIOUS":
-		return float64(clamp(90+3*(nCrit-1), 90, 99))
+		if nFloor > 0 {
+			return 99
+		}
+		return float64(clamp(85+5*(nCrit-1), 85, 95))
 	}
 	return 50
 }

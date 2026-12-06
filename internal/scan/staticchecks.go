@@ -69,14 +69,17 @@ func MergeStaticChecks(v Verdict, static []Check) Verdict {
 // would move the derived confidence for no reason — the same class of
 // run-to-run wobble Tier 2 removed.
 func dedupeChecks(in []Check) []Check {
-	seen := map[[3]string]bool{}
+	seen := map[[3]string]int{}
 	var out []Check
 	for _, c := range in {
 		k := [3]string{c.ID, c.File, c.Evidence}
-		if seen[k] {
+		if i, ok := seen[k]; ok {
+			// The model and a rule reported the same thing: keep one, but
+			// do not lose the fact that a rule with no benign form saw it.
+			out[i].Static = out[i].Static || c.Static
 			continue
 		}
-		seen[k] = true
+		seen[k] = len(out)
 		out = append(out, c)
 	}
 	// Stable ordering so the derived output does not depend on whether the
