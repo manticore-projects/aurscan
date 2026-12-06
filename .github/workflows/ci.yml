@@ -229,3 +229,23 @@ jobs:
           files: |
             dist/SHA256SUMS
             dist/SHA256SUMS.asc
+
+  # Publish the signed pacman repository for this tag, in the same run, once
+  # the release exists and SHA256SUMS is signed. Replaces the manual
+  # `gh workflow run pacman-repo.yml`. Secrets are passed by name rather than
+  # inherited, so the called workflow sees only what it uses.
+  pacman-repo:
+    needs: sign
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write # push the synced PKGBUILDs
+      pages: write    # publish the repository
+      id-token: write # actions/deploy-pages OIDC exchange
+    uses: ./.github/workflows/pacman-repo.yml
+    with:
+      version: ${{ github.ref_name }}
+      commit: true
+    secrets:
+      GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+      GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+      GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}

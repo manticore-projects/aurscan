@@ -7,6 +7,11 @@
 #   GPG_PRIVATE_KEY, GPG_KEY_ID (optional), GPG_PASSPHRASE (optional)
 #
 # One-time setup: Settings -> Pages -> Source: "GitHub Actions".
+# Runs automatically at the end of a tag build (ci.yml calls it). That run is
+# on the tag's ref, so the github-pages environment must allow tags:
+# Settings -> Environments -> github-pages -> Deployment branches and tags ->
+# add the tag rule `v*`. Without it the deploy job is refused, and only a
+# manual dispatch from main would publish.
 
 name: pacman-repo
 
@@ -17,6 +22,28 @@ on:
     inputs:
       version:
         description: 'Version to package, e.g. 0.7.1 (default: this repo state)'
+        required: false
+  # Called by ci.yml as the last job of a tag build, after the release exists
+  # and is signed. `release: published` alone never fires for those releases:
+  # ci.yml creates them with GITHUB_TOKEN, and events caused by that token do
+  # not start other workflows — so every release needed a manual dispatch,
+  # and dispatching before the release existed packaged nothing.
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version to package, e.g. v0.11.1'
+        type: string
+        required: true
+      commit:
+        description: 'Commit the synced PKGBUILDs back to main'
+        type: boolean
+        default: false
+    secrets:
+      GPG_PRIVATE_KEY:
+        required: true
+      GPG_KEY_ID:
+        required: false
+      GPG_PASSPHRASE:
         required: false
 
 # Read-only by default. The write grants that used to sit here applied to every
@@ -66,7 +93,8 @@ jobs:
           # Via env, not interpolated into the script. workflow_dispatch input
           # is supplied by whoever triggers the run, and a tag name is a string
           # a maintainer chooses — neither should be pasted into a shell.
-          INPUT_VERSION: ${{ github.event.inputs.version }}
+          # `inputs` covers both workflow_dispatch and workflow_call.
+          INPUT_VERSION: ${{ inputs.version }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           ver="${INPUT_VERSION:-$RELEASE_TAG}"
@@ -200,7 +228,7 @@ jobs:
           echo "$SIGN_KEY" > site/SIGNING_KEY_FINGERPRINT
 
       - name: commit the synced PKGBUILDs
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.commit
         env:
           PKGVER: ${{ steps.sync.outputs.pkgver }}
         run: |
@@ -209,8 +237,10 @@ jobs:
             git config user.email 'github-actions[bot]@users.noreply.github.com'
             git add packaging
             git commit -m "packaging: sync PKGBUILDs to v${PKGVER}"
-            git push origin HEAD:"${GITHUB_REF_NAME}" || \
-              git push origin HEAD:main
+            # Always the branch, spelled out. A tag build runs detached at the
+            # tag, and GITHUB_REF_NAME is then the tag's own name: pushing to
+            # it targeted the tag, not a branch.
+            git push origin HEAD:refs/heads/main
           fi
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

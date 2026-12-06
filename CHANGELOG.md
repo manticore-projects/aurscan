@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The signed pacman repository is published as the last job of a tag build,
+  after the release exists and `SHA256SUMS` is signed. It used to need a
+  manual `gh workflow run pacman-repo.yml`: releases created by CI with
+  `GITHUB_TOKEN` never fire `release: published`. The synced PKGBUILDs are
+  committed to `main` explicitly; the old push targeted the tag's own name.
+
 ## [0.11.1] - 2026-12-06
 
 ### Upgrade notes
