@@ -216,7 +216,7 @@ aurscan intercepts at the only safe point: **after download, before build.** Whi
 
 On a clean verdict, `syay` chains to your real `$VISUAL`/`$EDITOR`, so your own manual review still happens. On a non-OK verdict it exits non-zero and yay aborts.
 
-**paru** has a native `PreBuildCommand` hook. `aurscan --install-paru-hook` writes it to `~/.config/paru/paru.conf`; alternatively `alias paru=sparu` injects an ephemeral config (via `PARU_CONF`) that `Include`s your real `paru.conf`, so your own settings are preserved and never modified. Either way the scan runs once per package in its build directory, covering `-S`, interactive search, `-Syu`, AUR dependencies, and cached builds. A non-OK verdict makes paru abort.
+**paru** has a native `PreBuildCommand` hook. `aurscan --install-paru-hook` writes it to `~/.config/paru/paru.conf`; alternatively `alias paru=sparu` injects an ephemeral config (via `PARU_CONF`) that `Include`s your real `paru.conf`, so your own settings are preserved and never modified. Either way the scan runs once per package in its build directory, covering `-S`, interactive search, `-Syu`, AUR dependencies, and cached builds. A non-OK verdict makes paru abort. paru runs only one `PreBuildCommand` (the last one it reads), so if you already have one, both paths chain the scan in front of it — `aurscan --prebuild . && ( your-command )` — rather than replacing it; `--uninstall-paru-hook` restores your original line. A command that cannot be chained safely (for example one ending in a `#` comment) is refused and left unchanged.
 
 All three paths share one gate: a flagged package prints its verdict and prompts on the controlling terminal — abort, or type `INSTALL` to override — and with no terminal it fails closed.
 

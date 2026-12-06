@@ -28,41 +28,16 @@ const hookMarker = "# added by aurscan"
 var systemParuConf = "/etc/paru.conf"
 
 func prebuildLine() string {
-	self, _ := os.Executable()
-	if self == "" {
-		self = "aurscan"
-	}
 	// cwd is the PKGBUILD dir when paru runs this, so "." scans the package.
-	return fmt.Sprintf("PreBuildCommand = %s --prebuild .", self)
-}
-
-// realParuConf returns the path of the paru.conf paru would normally load,
-// or "" if none exists.
-func realParuConf() string {
-	if p := os.Getenv("PARU_CONF"); p != "" {
-		return p
-	}
-	var cands []string
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		cands = append(cands, filepath.Join(xdg, "paru", "paru.conf"))
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		cands = append(cands, filepath.Join(home, ".config", "paru", "paru.conf"))
-	}
-	cands = append(cands, "/etc/paru.conf")
-	for _, c := range cands {
-		if fileExists(c) {
-			return c
-		}
-	}
-	return ""
+	return fmt.Sprintf("PreBuildCommand = %s --prebuild .", selfPath())
 }
 
 // ParuWrapper is the `sparu` entrypoint. It writes a throwaway paru.conf that
-// Includes the user's real config and then sets the PreBuildCommand in a fresh
-// [bin] section (so it wins regardless of where the included file ends), points
-// paru at it via PARU_CONF, and execs the real paru. The user's own config is
-// never modified.
+// Includes the configs paru would have loaded and then sets the PreBuildCommand
+// in a fresh [bin] section (so it wins regardless of where the included files
+// end), chained in front of the user's own PreBuildCommand if there is one
+// (#79), points paru at it via PARU_CONF, and execs the real paru. The user's
+// own config is never modified.
 func ParuWrapper(argv []string) {
 	paruPath, err := exec.LookPath("paru")
 	if err != nil {
@@ -73,13 +48,38 @@ func ParuWrapper(argv []string) {
 		die("`paru` in PATH resolves to aurscan itself — fix your PATH/symlinks")
 	}
 
+	// The files paru itself would have loaded. Under PARU_CONF paru reads that
+	// file only; otherwise the system and then the user config — both, so the
+	// temp config Includes both rather than whichever exists first.
+	var load []string
+	if p := os.Getenv("PARU_CONF"); p != "" {
+		load = []string{p}
+	} else {
+		load = paruLoadOrder()
+	}
+
+	// The user's own PreBuildCommand must keep running (#79): chain onto it.
+	// If it already runs the aurscan gate (the native hook is installed),
+	// injecting a second one would scan every package twice — hand off as is.
+	line := prebuildLine()
+	if site, ok := effectivePreBuild(load...); ok {
+		if isAurscanHook(site.Cmd) {
+			execParu(paruPath, argv, os.Environ())
+		}
+		chained := chainedPreBuild(self, site.Cmd)
+		if err := checkShellSyntax(chained); err != nil {
+			die("sparu: cannot chain your PreBuildCommand from " + site.File + ": " + err.Error())
+		}
+		line = "PreBuildCommand = " + chained
+	}
+
 	var b strings.Builder
 	b.WriteString("[options]\n")
-	if real := realParuConf(); real != "" {
-		fmt.Fprintf(&b, "Include = %s\n", real)
+	for _, f := range load {
+		fmt.Fprintf(&b, "Include = %s\n", f)
 	}
 	b.WriteString("[bin]\n")
-	b.WriteString(prebuildLine() + "\n")
+	b.WriteString(line + "\n")
 
 	tmp, err := os.CreateTemp("", "aurscan-paru-*.conf")
 	if err != nil {
@@ -93,6 +93,12 @@ func ParuWrapper(argv []string) {
 	// leaving it in TMPDIR (the OS clears it); we cannot defer past Exec.
 	if err := syscall.Exec(paruPath, append([]string{paruPath}, argv...), env); err != nil {
 		os.Remove(tmp.Name())
+		die("exec paru failed: " + err.Error())
+	}
+}
+
+func execParu(paruPath string, argv, env []string) {
+	if err := syscall.Exec(paruPath, append([]string{paruPath}, argv...), env); err != nil {
 		die("exec paru failed: " + err.Error())
 	}
 }
@@ -113,48 +119,89 @@ func userParuConf() string {
 // InstallParuHook enables scanning by adding the PreBuildCommand to paru's
 // config, without a wrapper. It always targets the user config
 // (~/.config/paru/paru.conf or $XDG_CONFIG_HOME/paru/paru.conf) so it never
-// needs root. Crucially, paru reads only the FIRST config it finds: if a
-// system /etc/paru.conf exists and we are creating a new user config, we
-// `Include` the system file first so the user's existing settings are not
-// silently shadowed (issue #3, rynti). Idempotent: a second run is a no-op.
-// Returns the path written.
-func InstallParuHook() (string, error) {
+// needs root. When creating a new user config while /etc/paru.conf exists, it
+// `Include`s the system file first: older paru reads only the first config it
+// finds, so the system settings would otherwise be shadowed (issue #3, rynti).
+//
+// paru runs exactly one PreBuildCommand, the last one assigned (#79). If the
+// user already has one, the scan is chained in front of it rather than
+// replacing it:
+//   - assigned in the user config itself: that line is rewritten in place and
+//     the original kept as a comment, so uninstalling restores it exactly;
+//   - assigned in /etc/paru.conf or an Included file, which we do not edit: a
+//     new [bin] section at the end of the user config carries the chained
+//     command, and removing it lets the original apply again.
+//
+// Idempotent: a second run is a no-op. Returns the path written and the user
+// command that was chained, if any.
+func InstallParuHook() (path, chained string, err error) {
 	userConf := userParuConf()
 	if userConf == "" {
-		return "", fmt.Errorf("cannot determine user config dir")
+		return "", "", fmt.Errorf("cannot determine user config dir")
 	}
 
 	// Already installed?
 	if data, err := os.ReadFile(userConf); err == nil && strings.Contains(string(data), hookMarker) {
-		return userConf, nil
+		return userConf, "", nil
+	}
+
+	site, has := effectivePreBuild(paruLoadOrder()...)
+	if has && isAurscanHook(site.Cmd) {
+		// A hand-written hook already runs the gate; adding ours would scan twice.
+		return site.File, "", nil
+	}
+
+	line := prebuildLine()
+	if has {
+		cmd := chainedPreBuild(selfPath(), site.Cmd)
+		if err := checkShellSyntax(cmd); err != nil {
+			return "", "", fmt.Errorf("existing PreBuildCommand in %s:%d cannot be chained (%v); "+
+				"left unchanged — combine it with `%s --prebuild .` by hand", site.File, site.Line+1, err, selfPath())
+		}
+		line = "PreBuildCommand = " + cmd
+		chained = site.Cmd
+	}
+
+	if has && site.File == userConf {
+		data, err := os.ReadFile(userConf)
+		if err != nil {
+			return "", "", err
+		}
+		lines := strings.Split(string(data), "\n")
+		orig := lines[site.Line]
+		lines[site.Line] = origMarker + orig + "\n" + hookMarker + "\n" + line
+		if err := os.WriteFile(userConf, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+			return "", "", err
+		}
+		return userConf, chained, nil
 	}
 
 	if fileExists(userConf) {
 		// Append in place; the user's settings are preserved untouched.
 		f, err := os.OpenFile(userConf, os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		defer f.Close()
-		fmt.Fprintf(f, "\n[bin]\n%s\n%s\n", hookMarker, prebuildLine())
-		return userConf, nil
+		_, err = fmt.Fprintf(f, "\n[bin]\n%s\n%s\n", hookMarker, line)
+		return userConf, chained, err
 	}
 
 	// No user config yet. Create one, but if a system config exists, Include it
-	// first so paru still honours those settings (it reads only one file).
+	// first so paru still honours those settings (older paru reads only one).
 	if err := os.MkdirAll(filepath.Dir(userConf), 0o755); err != nil {
-		return "", err
+		return "", "", err
 	}
 	var b strings.Builder
 	b.WriteString(hookMarker + "\n")
 	if fileExists(systemParuConf) {
 		fmt.Fprintf(&b, "[options]\nInclude = %s\n", systemParuConf)
 	}
-	b.WriteString("[bin]\n" + prebuildLine() + "\n")
+	b.WriteString("[bin]\n" + line + "\n")
 	if err := os.WriteFile(userConf, []byte(b.String()), 0o644); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return userConf, nil
+	return userConf, chained, nil
 }
 
 // UninstallParuHook removes aurscan's lines from paru.conf. Returns true if it
@@ -168,19 +215,30 @@ func UninstallParuHook() (string, bool, error) {
 	if err != nil {
 		return path, false, err
 	}
-	lines := strings.Split(string(data), "\n")
+	s := string(data)
+	// Only touch a file aurscan wrote to. A hand-written `--prebuild` hook in a
+	// file without the marker is the user's, not ours to remove.
+	if !strings.Contains(s, hookMarker) {
+		return path, false, nil
+	}
+	lines := strings.Split(s, "\n")
 	var out []string
-	changed := false
-	for _, ln := range lines {
-		if strings.Contains(ln, hookMarker) ||
-			strings.Contains(ln, "--prebuild .") {
-			changed = true
+	for i, ln := range lines {
+		t := strings.TrimSpace(ln)
+		switch {
+		case t == hookMarker:
+			continue
+		case strings.HasPrefix(t, "PreBuildCommand") && strings.Contains(t, "--prebuild ."):
+			continue
+		case strings.HasPrefix(t, origMarker):
+			// A user hook the installer chained in place (#79): restore it.
+			out = append(out, strings.TrimPrefix(t, origMarker))
+			continue
+		case t == "[bin]" && i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == hookMarker:
+			// The [bin] header the installer appended along with the hook.
 			continue
 		}
 		out = append(out, ln)
-	}
-	if !changed {
-		return path, false, nil
 	}
 	return path, true, os.WriteFile(path, []byte(strings.Join(out, "\n")), 0o644)
 }

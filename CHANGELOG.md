@@ -17,6 +17,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `AURSCAN_RULES_ONLY=1` or `--rules-only` is a startup error. The
   default is unchanged.
 
+### Fixed
+- **`--install-paru-hook` and `sparu` no longer disable an existing
+  `PreBuildCommand`** (#79). paru keeps only the last `PreBuildCommand` it
+  reads, so the appended `[bin]` section silently replaced the user's hook.
+  Both now find the command paru would run (system config, then user config,
+  following `Include`) and chain the scan in front of it:
+  `aurscan --prebuild . && ( existing )`. The subshell matters: without it,
+  an existing `a; b` would run `b` after a blocking scan and its exit status
+  would decide the build. A hook in the user config is rewritten in place
+  with the original kept as a comment, and `--uninstall-paru-hook` restores
+  it; a hook in `/etc/paru.conf` or an included file is left untouched and
+  chained from the user config. A command that does not parse once chained
+  is refused at install time. `sparu` now also includes both the system and
+  the user config in its temporary config, not just the first that exists.
+
 ## [0.9.3] - 2026-11-02
 
 ### Fixed

@@ -98,12 +98,18 @@ func main() {
 		return
 	}
 	if len(args) > 0 && args[0] == "--install-paru-hook" {
-		path, err := yay.InstallParuHook()
+		path, chained, err := yay.InstallParuHook()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, ui.Red("error: ")+err.Error())
 			os.Exit(3)
 		}
 		fmt.Println("aurscan paru hook installed in " + path)
+		if chained != "" {
+			// paru runs only one PreBuildCommand (#79); say what happened to theirs.
+			fmt.Println(ui.WrapLine(
+				"Your existing PreBuildCommand still runs, after a passing scan: "+chained,
+				ui.TerminalWidth()-len(ui.IndentBody), ui.IndentBody))
+		}
 		fmt.Println(ui.WrapLine(
 			"Plain `paru` will now scan AUR packages before building.",
 			ui.TerminalWidth()-len(ui.IndentBody), ui.IndentBody))
