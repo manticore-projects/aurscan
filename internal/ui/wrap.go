@@ -30,8 +30,11 @@ const (
 	IndentReport = "     "
 	// IndentUsage is the indent for usage lines: 2 spaces + arrow glyph.
 	IndentUsage = "  ↳ "
-	// IndentQuote is the indent for quote continuation: 2 spaces + ">".
-	IndentQuote = "  > "
+	// IndentQuote prefixes every line of an evidence quote: the block indent
+	// plus ">". The first line and the continuation lines share it, so a
+	// wrapped quote stays one aligned block under its finding. (Continuation
+	// lines used to start two columns left of the first.)
+	IndentQuote = IndentBlock + "> "
 )
 
 // Width offsets subtracted from TerminalWidth() to get the content budget for

@@ -79,9 +79,9 @@ func printFindings(out io.Writer, findings []scan.Finding, w int, quotes bool) {
 				WrapLine(body, w-len(IndentBlock), IndentBlock))
 		}
 		if quotes && f.Quote != "" {
-			wrapped := WrapLine("> "+f.Quote, w-len(IndentQuote), IndentQuote)
+			wrapped := WrapLine(f.Quote, w-len(IndentQuote), IndentQuote)
 			lines := strings.Split(wrapped, "\n")
-			lines[0] = IndentBlock + lines[0]
+			lines[0] = IndentQuote + lines[0]
 			for _, line := range lines {
 				// A source=() URL is one unbreakable token, so the wrapper can
 				// emit a line holding nothing but the quote marker before it.

@@ -80,3 +80,32 @@ func TestTerminalFallsBackToWhyWhenNoteIsEmpty(t *testing.T) {
 		t.Errorf("a finding with no Note printed nothing useful:\n%s", buf.String())
 	}
 }
+
+// A long evidence quote wraps as one aligned block: every line, the first and
+// the continuations, starts with the same "    > " prefix. Continuations used
+// to start two columns left of the first line (openssl-1.1 output).
+func TestQuoteContinuationLinesAlign(t *testing.T) {
+	quote := "dh-malformed.der (558 bytes), ecdh-malformed.der (275 bytes), rsa-malformed.der (526 bytes); " +
+		"CVE-2026-42766.tar!/test/cms-msg/missing-kdf.der (190 bytes); " +
+		"CVE-2026-9076.tar!/test/recipes/80-test_cmsapi_data/cms_pwri_kek_oob.der (193 bytes)"
+	var buf bytes.Buffer
+	printFindings(&buf, []scan.Finding{{File: "x", Severity: "info", Label: "l", Note: "n", Quote: quote}}, 80, true)
+	var quoteLines []string
+	for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+		plain := ansiRe.ReplaceAllString(line, "")
+		if strings.Contains(plain, ">") {
+			quoteLines = append(quoteLines, plain)
+		}
+	}
+	if len(quoteLines) < 2 {
+		t.Fatalf("quote did not wrap at width 80:\n%s", buf.String())
+	}
+	for _, l := range quoteLines {
+		if !strings.HasPrefix(l, IndentQuote) {
+			t.Errorf("misaligned quote line %q (want prefix %q)", l, IndentQuote)
+		}
+		if len([]rune(l)) > 80 {
+			t.Errorf("quote line exceeds width: %d runes", len([]rune(l)))
+		}
+	}
+}

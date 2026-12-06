@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is info-tier. Verdict-cache version bumped to v13.
 
 ### Fixed
+- A wrapped evidence quote prints as one aligned block. Continuation lines
+  started two columns left of the first line.
 - **A patch carrying raw binary test bytes is read, not reported as
   unread.** `openssl-1.1`'s `CVE-2024-0727-2.patch` (3.9 KB) adds PKCS#12
   fixtures whose bytes sit raw inside the diff; three lines contain NULs, so
