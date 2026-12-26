@@ -1,0 +1,226 @@
+package decision
+
+import (
+	"encoding/json"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/manticore-projects/aurscan/internal/rules"
+)
+
+const (
+	maxObservations  = 8
+	maxEvidenceBytes = 16 << 10
+)
+
+type observation struct {
+	Evidence
+	Stage string `json:"stage,omitempty"`
+}
+
+type observations []observation
+
+// Keep at most one overflow item so a large array cannot grow the state
+// unboundedly and an oversized group never looks complete.
+func (o *observations) add(step observation) {
+	if len(*o) <= maxObservations && !slices.Contains(*o, step) {
+		*o = append(*o, step)
+	}
+}
+
+type state struct {
+	Package []string      `json:"package"`
+	Steps   []observation `json:"steps"`
+}
+
+type selection struct {
+	metadata              []string
+	sources, dependencies observations
+	reviewSource          bool
+	hasIdentity           bool
+}
+
+// Candidates selects two narrow, independently answerable questions. Static
+// hits guide selection but their labels and verdict never enter the model state.
+func Candidates(files map[string]string, hits []rules.Hit) ([]Candidate, error) {
+	var s selection
+	for _, h := range hits {
+		switch h.Code {
+		case "REF-001", "REF-003", "REF-004":
+			return nil, ErrIncomplete
+		case "SRC-001", "SRC-002", "SRC-003", "CHK-005":
+			if h.File == "PKGBUILD" {
+				s.reviewSource = true
+			}
+		}
+	}
+	if files["PKGBUILD"] == "" || rules.IsOmitted(files["PKGBUILD"]) {
+		return nil, ErrIncomplete
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		src := files[name]
+		if strings.HasPrefix(name, "remote-fetch/") || rules.IsArchiveMember(name) || rules.IsArtifact(src) || rules.IsBinaryData(src) || rules.IsArchive(src) {
+			continue
+		}
+		switch name {
+		case "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "Cargo.lock", "go.sum":
+			s.metadata = append(s.metadata, "lockfile present: "+name)
+			continue
+		}
+		if name != "PKGBUILD" && !strings.HasSuffix(name, ".install") && name != ".INSTALL" && !strings.HasSuffix(name, ".sh") {
+			continue
+		}
+		if rules.IsOmitted(src) {
+			return nil, ErrIncomplete
+		}
+		file, err := syntax.NewParser().Parse(strings.NewReader(src), name)
+		if err != nil {
+			return nil, ErrIncomplete
+		}
+		s.collect(name, src, file, "")
+	}
+
+	if !s.reviewSource {
+		s.sources = nil
+	}
+	if len(s.sources)+len(s.dependencies) > maxObservations || (s.reviewSource && len(s.sources) == 0) {
+		return nil, ErrIncomplete
+	}
+	if len(s.sources)+len(s.dependencies) == 0 {
+		return nil, nil
+	}
+	if !s.hasIdentity {
+		return nil, ErrIncomplete
+	}
+	var out []Candidate
+	payload := make(map[string]state, 2)
+	add := func(id string, q Question, steps observations) {
+		input := state{Package: s.metadata, Steps: steps}
+		payload[id] = input
+		evidence := make([]Evidence, len(steps))
+		for i, step := range steps {
+			evidence[i] = step.Evidence
+		}
+		out = append(out, Candidate{ID: id, Question: q, Evidence: evidence, State: input})
+	}
+	if len(s.sources) > 0 {
+		add("source_relationship", sourceQuestion(), s.sources)
+	}
+	if len(s.dependencies) > 0 {
+		add("dependency_relationship", dependencyQuestion(), s.dependencies)
+	}
+	if body, err := json.Marshal(payload); err != nil || len(body) > maxEvidenceBytes {
+		return nil, ErrIncomplete
+	}
+	return out, nil
+}
+
+// Walk syntax rather than scanning lines. Quoted examples in echo commands,
+// commented commands and fixture annotations are not executable steps.
+func (s *selection) collect(name, src string, root syntax.Node, stage string) {
+	snippet := func(n syntax.Node) string { return src[n.Pos().Offset():n.End().Offset()] }
+	observe := func(n syntax.Node) observation {
+		return observation{Evidence: Evidence{File: name, Line: int(n.Pos().Line()), Snippet: snippet(n)}, Stage: stage}
+	}
+	var dir observation
+	syntax.Walk(root, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.FuncDecl:
+			s.collect(name, src, n.Body, n.Name.Value)
+			return false
+		case *syntax.Assign:
+			if stage != "" || name != "PKGBUILD" || n.Name == nil {
+				break
+			}
+			key := n.Name.Value
+			switch key {
+			case "pkgname", "pkgdesc", "url":
+				if n.Array != nil && len(n.Array.Elems) > 0 || n.Value != nil && strings.Trim(snippet(n.Value), "'\" ") != "" {
+					s.hasIdentity = true
+				}
+				s.metadata = append(s.metadata, snippet(n))
+			case "depends", "makedepends":
+				s.metadata = append(s.metadata, snippet(n))
+			default:
+				if n.Array == nil || (key != "source" && !strings.HasPrefix(key, "source_")) {
+					break
+				}
+				for _, elem := range n.Array.Elems {
+					if elem.Value == nil {
+						continue
+					}
+					step := observe(elem.Value)
+					if strings.Contains(step.Snippet, ".patch") || strings.Contains(step.Snippet, ".diff") {
+						s.reviewSource = true
+					}
+					s.sources.add(step)
+				}
+			}
+		case *syntax.Stmt:
+			call, ok := n.Cmd.(*syntax.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				break
+			}
+			first := call.Args[0]
+			cmd := path.Base(strings.Trim(snippet(first), "'\""))
+			step := observe(first)
+			// Keep patch input redirections, but exclude environment assignments
+			// and here-doc bodies that are unrelated to attribution.
+			end := call.End().Offset()
+			for _, r := range n.Redirs {
+				if r.Op == syntax.RdrIn {
+					end = max(end, r.End().Offset())
+				}
+			}
+			step.Snippet = src[first.Pos().Offset():end]
+			switch {
+			case dependencyCommand(cmd, call.Args[1:]):
+				s.dependencies.add(step)
+			case cmd == "cd":
+				dir = step
+			case cmd == "curl" || cmd == "wget":
+				s.sources.add(step)
+			case cmd == "patch" || strings.HasSuffix(cmd, ".sh") ||
+				((cmd == "bash" || cmd == "sh" || cmd == "source" || cmd == ".") && len(call.Args) > 1):
+				s.reviewSource = true
+				if dir.File != "" {
+					s.sources.add(dir)
+					dir = observation{}
+				}
+				s.sources.add(step)
+			}
+		}
+		return true
+	})
+}
+
+func dependencyCommand(cmd string, args []*syntax.Word) bool {
+	switch cmd {
+	case "npm", "pnpm", "yarn", "bun", "npx", "cargo", "pip", "pip3", "go":
+	default:
+		return false
+	}
+	for _, arg := range args {
+		verb := arg.Lit()
+		if strings.HasPrefix(verb, "-") {
+			continue
+		}
+		if cmd == "npx" {
+			return true
+		}
+		switch verb {
+		case "install", "i", "add", "ci", "exec", "x", "get", "fetch":
+			return true
+		case "build":
+			return cmd == "cargo" || cmd == "go"
+		case "run", "test":
+			return cmd == "go"
+		}
+		return false
+	}
+	return false
+}
