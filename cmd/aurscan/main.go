@@ -25,6 +25,7 @@ import (
 
 	"github.com/manticore-projects/aurscan/internal/aur"
 	"github.com/manticore-projects/aurscan/internal/config"
+	"github.com/manticore-projects/aurscan/internal/decision"
 	"github.com/manticore-projects/aurscan/internal/pipeline"
 	"github.com/manticore-projects/aurscan/internal/scan"
 	"github.com/manticore-projects/aurscan/internal/skip"
@@ -39,6 +40,7 @@ const usage = `usage:
   aurscan --gen-file               write pending AUR updates to ./aurscan.paclist
   aurscan --scan-file              scan packages listed in ./aurscan.paclist
   aurscan --rules-only <...>       static rules only, no LLM call (free, offline)
+  aurscan --decision=MODE <...>    advisory mode for manual scans (off, local, hybrid)
   aurscan --score <file|dir|->     print 0-100 trust score; exit=score, 255=fail
   aurscan --json <file|dir|->      print the full result as JSON on stdout
   aurscan --edit-hook <files...>   gate mode (yay/paru invoke this as their editor)
@@ -195,21 +197,10 @@ func main() {
 		return
 	}
 
-	if len(args) > 0 && args[0] == "--score" {
-		os.Exit(scoreMode(args[1:]))
-	}
-
-	if len(args) > 0 && args[0] == "--json" {
-		os.Exit(jsonMode(args[1:]))
-	}
-
-	if len(args) > 0 && args[0] == "--rules-only" {
-		os.Setenv("AURSCAN_RULES_ONLY", "1")
-		if msg := pipeline.ConfigError(); msg != "" {
-			fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--rules-only with AURSCAN_REQUIRE_LLM=1: "+msg)
-			os.Exit(3)
-		}
-		args = args[1:]
+	args, scanner, err := manualOptions(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, ui.Red("error: ")+err.Error())
+		os.Exit(3)
 	}
 	if len(args) == 0 {
 		fmt.Println(usage)
@@ -217,8 +208,12 @@ func main() {
 	}
 	var results []scan.Result
 	switch args[0] {
+	case "--score":
+		os.Exit(scoreMode(args[1:], scanner))
+	case "--json":
+		os.Exit(jsonMode(args[1:], scanner))
 	case "--update-check":
-		results = updateCheck()
+		results = updateCheck(scanner)
 	case "--gen-file":
 		if len(args) != 1 {
 			fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--gen-file does not accept arguments")
@@ -245,9 +240,9 @@ func main() {
 			fmt.Println(ui.Green("No pending AUR updates in ") + paclistFile + ".")
 			return
 		}
-		results = aur.ScanRecursive(names, ui.Progress)
+		results = aur.ScanRecursive(names, ui.Progress, scanner)
 	default:
-		results = scanArgs(args)
+		results = scanArgs(args, scanner)
 	}
 	if len(results) == 0 {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"nothing scanned")
@@ -268,7 +263,7 @@ func main() {
 	os.Exit(maxInt(1, ui.WorstExit(results)))
 }
 
-func updateCheck() []scan.Result {
+func updateCheck(scanner pipeline.Scanner) []scan.Result {
 	out, err := runAllowExit1("yay", "-Qua")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"yay/paru -Qua failed: "+err.Error())
@@ -284,7 +279,7 @@ func updateCheck() []scan.Result {
 		fmt.Println(ui.Green("No pending AUR updates."))
 		os.Exit(0)
 	}
-	return aur.ScanRecursive(pending, ui.Progress)
+	return aur.ScanRecursive(pending, ui.Progress, scanner)
 }
 
 func allNotFound(results []scan.Result) bool {
@@ -296,7 +291,7 @@ func allNotFound(results []scan.Result) bool {
 	return len(results) > 0
 }
 
-func scanArgs(args []string) []scan.Result {
+func scanArgs(args []string, scanner pipeline.Scanner) []scan.Result {
 	var results []scan.Result
 	var names []string
 	for _, a := range args {
@@ -317,7 +312,7 @@ func scanArgs(args []string) []scan.Result {
 					continue
 				}
 				ui.Progress(name, len(files))
-				results = append(results, pipeline.Run(name, files, ""))
+				results = append(results, scanner.Run(name, files, ""))
 				continue
 			}
 		}
@@ -333,13 +328,13 @@ func scanArgs(args []string) []scan.Result {
 				continue
 			}
 			ui.Progress(name, len(files))
-			results = append(results, pipeline.Run(name, files, ""))
+			results = append(results, scanner.Run(name, files, ""))
 		} else {
 			names = append(names, a)
 		}
 	}
 	if len(names) > 0 {
-		results = append(results, aur.ScanRecursive(names, ui.Progress)...)
+		results = append(results, aur.ScanRecursive(names, ui.Progress, scanner)...)
 	}
 	return results
 }
@@ -410,10 +405,6 @@ func collectOne(target string) (string, scan.Files, error) {
 	}
 }
 
-// scoreMode scans exactly one target and maps the result to an exit code for
-// scripting (issue #18): the 0-100 trust score on success, or 255 ("-1") if the
-// scan could not be completed. The trust score is also printed to stdout; the
-// human-readable verdict goes to stderr so `score=$(aurscan --score -)` is clean.
 // jsonMode prints the complete result — verdict, confidence, summary, findings
 // and the checklist the verdict was derived from — as one JSON object.
 //
@@ -429,7 +420,7 @@ func collectOne(target string) (string, scan.Files, error) {
 // credential_access and exfiltration have no benign form; unpinned_upstream_-
 // installer and privilege_persistence do. Filtering a sweep on ids lets a
 // report say what a package DOES rather than what a scanner called it.
-func jsonMode(rest []string) int {
+func jsonMode(rest []string, scanner pipeline.Scanner) int {
 	if len(rest) != 1 {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--json takes exactly one target (a PKGBUILD file, a dir, or - for stdin)")
 		return 255
@@ -439,21 +430,23 @@ func jsonMode(rest []string) int {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+err.Error())
 		return 255
 	}
-	res := pipeline.Run(name, files, "")
+	res := scanner.Run(name, files, "")
 
 	out := struct {
-		Package    string         `json:"package"`
-		Verdict    string         `json:"verdict"`
-		Confidence float64        `json:"confidence"`
-		Score      int            `json:"score"`
-		Summary    string         `json:"summary"`
-		Failed     bool           `json:"failed"`
-		Cached     bool           `json:"cached"`
-		Model      string         `json:"model,omitempty"`
-		CheckIDs   []string       `json:"check_ids"`
-		Checks     []scan.Check   `json:"checks,omitempty"`
-		Findings   []scan.Finding `json:"findings,omitempty"`
+		Decision   *decision.Result `json:"decision,omitempty"`
+		Package    string           `json:"package"`
+		Verdict    string           `json:"verdict"`
+		Confidence float64          `json:"confidence"`
+		Score      int              `json:"score"`
+		Summary    string           `json:"summary"`
+		Failed     bool             `json:"failed"`
+		Cached     bool             `json:"cached"`
+		Model      string           `json:"model,omitempty"`
+		CheckIDs   []string         `json:"check_ids"`
+		Checks     []scan.Check     `json:"checks,omitempty"`
+		Findings   []scan.Finding   `json:"findings,omitempty"`
 	}{
+		Decision:   res.Decision,
 		Package:    name,
 		Verdict:    res.V.Verdict,
 		Confidence: res.V.Confidence,
@@ -495,7 +488,11 @@ func checkIDs(checks []scan.Check) []string {
 	return out
 }
 
-func scoreMode(rest []string) int {
+// scoreMode scans exactly one target and maps the result to an exit code for
+// scripting (issue #18): the 0-100 trust score on success, or 255 ("-1") if the
+// scan could not be completed. The trust score is also printed to stdout; the
+// human-readable verdict goes to stderr so `score=$(aurscan --score -)` is clean.
+func scoreMode(rest []string, scanner pipeline.Scanner) int {
 	if len(rest) != 1 {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--score takes exactly one target (a PKGBUILD file, a dir, or - for stdin)")
 		return 255
@@ -505,7 +502,7 @@ func scoreMode(rest []string) int {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+err.Error())
 		return 255
 	}
-	res := pipeline.Run(name, files, "")
+	res := scanner.Run(name, files, "")
 	// Show the verdict + findings on stderr (does not pollute the score stdout).
 	printResultStderr(res)
 	if res.Failed {

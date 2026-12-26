@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -31,10 +32,10 @@ func LoadConfig(mode string) (Config, error) {
 		return Config{}, fmt.Errorf("invalid AURSCAN_DECISION_MODEL")
 	}
 	seconds := cmp.Or(os.Getenv("AURSCAN_DECISION_TIMEOUT"), "15")
-	timeout, err := time.ParseDuration(seconds + "s")
+	timeout, err := strconv.ParseUint(seconds, 10, 32)
 	if err != nil || timeout <= 0 {
-		return Config{}, fmt.Errorf("AURSCAN_DECISION_TIMEOUT must be a positive number of seconds")
+		return Config{}, fmt.Errorf("AURSCAN_DECISION_TIMEOUT must be a positive integer number of seconds")
 	}
-	cfg.Timeout = timeout
+	cfg.Timeout = time.Duration(timeout) * time.Second
 	return cfg, nil
 }

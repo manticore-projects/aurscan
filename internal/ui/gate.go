@@ -206,10 +206,18 @@ func summarize(results []scan.Result) string {
 	worst := "OK"
 	var session scan.Usage
 	calls := 0
+	reported := map[string]bool{}
 	w := TerminalWidth()
 	fmt.Println()
 	for _, r := range results {
 		printVerdict(r)
+		if d := r.Decision; d != nil && !reported[d.Status] {
+			printAdvisory(os.Stdout, *d, w)
+			switch d.Status {
+			case "timeout", "unavailable", "invalid_response":
+				reported[d.Status] = true
+			}
+		}
 		if r.Usage.In > 0 || r.Usage.Out > 0 || r.Usage.HaveCost {
 			fmt.Println(Dim(IndentBody + WrapLine("↳ "+r.Usage.String(), w-len(IndentUsage), IndentUsage)))
 			session.Add(r.Usage)
@@ -374,6 +382,12 @@ func Gate(results []scan.Result, strict bool) bool {
 
 	w := TerminalWidth()
 	if autoPass(results, strict) {
+		for _, r := range results {
+			if r.Decision != nil {
+				fmt.Println("Primary scan passed. Review advisory evidence separately.")
+				return true
+			}
+		}
 		fmt.Println(Green("All scanned packages look clean.") +
 			Dim("  (heuristic scan — not a guarantee)"))
 		return true

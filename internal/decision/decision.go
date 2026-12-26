@@ -84,8 +84,8 @@ type Result struct {
 	Usage           Usage     `json:"usage,omitzero"`
 }
 
-// These thresholds affect presentation only. They do not measure package safety.
-func conclusive(a Answer) bool {
+// Conclusive applies presentation thresholds. It does not measure package safety.
+func (a Answer) Conclusive() bool {
 	switch a.Type {
 	case "choice":
 		return a.Choice != "unclear" && a.Confidence != nil && *a.Confidence >= 0.8

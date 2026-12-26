@@ -201,7 +201,7 @@ func maxPkgs() int {
 // ScanRecursive scans the given root packages plus their AUR dependency
 // closure (official-repo deps are skipped). Progress is reported via the
 // optional onScan callback before each package is sent to the model.
-func ScanRecursive(roots []string, onScan func(pkg string, nfiles int)) []scan.Result {
+func ScanRecursive(roots []string, onScan func(pkg string, nfiles int), scanner pipeline.Scanner) []scan.Result {
 	var results []scan.Result
 	queue := append([]string(nil), roots...)
 	seen := map[string]bool{}
@@ -245,7 +245,7 @@ func ScanRecursive(roots []string, onScan func(pkg string, nfiles int)) []scan.R
 		if onScan != nil {
 			onScan(pkg, len(files))
 		}
-		results = append(results, pipeline.Run(pkg, files, rep))
+		results = append(results, scanner.Run(pkg, files, rep))
 		for _, dep := range depsFromSrcinfo(files) {
 			if seen[dep] || PacmanHas(dep) {
 				continue

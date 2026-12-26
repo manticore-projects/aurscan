@@ -14,7 +14,7 @@ func TestClassify(t *testing.T) {
 		{Answer{Type: "noul", Noul: new(0.21)}, false},
 		{Answer{Type: "noul", Noul: new(0.8)}, true},
 	} {
-		if conclusive(tc.a) != tc.want {
+		if tc.a.Conclusive() != tc.want {
 			t.Error(tc.a)
 		}
 	}

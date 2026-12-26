@@ -1,0 +1,35 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/manticore-projects/aurscan/internal/decision"
+	"github.com/manticore-projects/aurscan/internal/scan"
+)
+
+func TestAdvisory(t *testing.T) {
+	d := decision.NewResult(decision.Config{Provider: "ollaya", Model: "d1:3b", Mode: "local"}, "completed")
+	d.Answers = []decision.Finding{{ID: "dependency_relationship", Answer: decision.Answer{Type: "choice", Choice: "unrelated", Confidence: new(.92)}, Evidence: []decision.Evidence{{File: "helper\x1b[31m.sh", Line: 7, Snippet: "secret"}}}}
+	var out strings.Builder
+	printAdvisory(&out, d, 120)
+	for _, want := range []string{"Advisory", "d1:3b", "unrelated", "model confidence", "7"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in %q", want, out.String())
+		}
+	}
+	if strings.ContainsAny(out.String(), "\x1b") || strings.Contains(out.String(), "secret") {
+		t.Fatal(out.String())
+	}
+	results := []scan.Result{{V: scan.Verdict{Verdict: "OK"}, Decision: &d}}
+	if !autoPass(results, true) || WorstExit(results) != 0 {
+		t.Fatal("advisory affected gate")
+	}
+	d.Status = "inconclusive"
+	d.Answers[0].Confidence = new(.54)
+	out.Reset()
+	printAdvisory(&out, d, 120)
+	if strings.Contains(out.String(), "unrelated") || !strings.Contains(out.String(), "inconclusive") {
+		t.Fatal(out.String())
+	}
+}
