@@ -108,3 +108,52 @@ func BenchmarkDecisionPipeline(b *testing.B) {
 		})
 	}
 }
+
+func TestCachedVerdictGetsFreshAdvisory(t *testing.T) {
+	stubBackend(t, "checks_ok.sh")
+	scan.CacheBypass = false
+	t.Setenv("AURSCAN_NO_CACHE", "")
+	p := &fakeProvider{}
+	s := testScanner("hybrid", p)
+	files := scan.Files{"PKGBUILD": demoBuild}
+	first := s.Run("demo", files, "")
+	if first.Cached || first.Decision == nil || first.Decision.Status != "completed" {
+		t.Fatal(first)
+	}
+	p.err = decision.ErrTimeout
+	second := s.Run("demo", files, "")
+	if !second.Cached || p.calls != 2 || second.Decision == nil || second.Decision.Status != "timeout" || scan.TrustScore(second.V) != scan.TrustScore(first.V) {
+		t.Fatal(second)
+	}
+	plain := Run("demo", files, "")
+	if !plain.Cached || plain.Decision != nil || p.calls != 2 {
+		t.Fatal(plain)
+	}
+}
+
+func TestHybridFallbackRetainsDiagnosticAndFloor(t *testing.T) {
+	stubBackend(t, "broken.sh")
+	scan.ExtraBackends = []scan.Backend{{Kind: "cmd", Cmd: "../../testdata/backends/checks_ok.sh"}}
+	p := &fakeProvider{}
+	s := testScanner("hybrid", p)
+	files := wormFiles(t)
+	r := s.Run("worm", files, "")
+	if r.Failed || !r.Fallback || r.V.Verdict != "MALICIOUS" || !strings.Contains(r.V.Summary, "fallback backend") || len(r.V.Checks) == 0 || p.calls != 0 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestHybridMissingRequiredBackend(t *testing.T) {
+	stubBackend(t, "checks_ok.sh")
+	t.Setenv("AURSCAN_REQUIRE_LLM", "1")
+	t.Setenv("AURSCAN_BACKEND", "")
+	t.Setenv("PATH", t.TempDir())
+	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AURSCAN_OPENAI_URL", "AURSCAN_OPENAI_API_KEY", "AURSCAN_ANTHROPIC_API_KEY"} {
+		t.Setenv(key, "")
+	}
+	p := &fakeProvider{}
+	r := testScanner("hybrid", p).Run("demo", scan.Files{"PKGBUILD": demoBuild}, "")
+	if !r.Failed || r.V.Verdict == "OK" || r.Decision == nil || r.Decision.Status != "completed" {
+		t.Fatal(r)
+	}
+}
