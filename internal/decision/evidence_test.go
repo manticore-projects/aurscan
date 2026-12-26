@@ -63,7 +63,11 @@ func TestDependencyGroup(t *testing.T) {
 }
 
 func TestDependencyEvidence(t *testing.T) {
-	for _, command := range []string{"npm ci", "npm install", "bun install widget", "pnpm install --frozen-lockfile", "yarn install", "cargo build --locked", "pip install --require-hashes -r requirements.txt", "go build ./cmd/tool"} {
+	for _, command := range []string{
+		"npm ci", "npm install", "bun install widget", "pnpm install --frozen-lockfile", "yarn install",
+		"cargo build --locked", "pip install --require-hashes -r requirements.txt", "go build ./cmd/tool", "go mod download",
+		"python -m pip install .", "python3 -m pip install --no-deps .", "npm --prefix app ci", "npm 'install'", `npm "ci"`,
+	} {
 		t.Run(command, func(t *testing.T) {
 			files := map[string]string{"PKGBUILD": "pkgname=example\npkgdesc='A desktop editor'\nbuild() { " + command + "; }"}
 			got, err := Candidates(files, rules.Scan(files))
@@ -101,7 +105,7 @@ func TestEvidenceOrderAndScope(t *testing.T) {
 }
 
 func TestNoCandidates(t *testing.T) {
-	files := map[string]string{"PKGBUILD": "pkgname=tool\n# npm install extra\npackage(){ echo 'npm ci'; printf 'bash fix.sh'; }"}
+	files := map[string]string{"PKGBUILD": "pkgname=tool\n# npm install extra\npackage(){ echo 'npm ci'; printf 'bash fix.sh'; python demo.py install; npm --prefix install help; }"}
 	if got, err := Candidates(files, rules.Scan(files)); err != nil || len(got) > 0 {
 		t.Fatalf("comment or quoted prose selected: %+v, %v", got, err)
 	}

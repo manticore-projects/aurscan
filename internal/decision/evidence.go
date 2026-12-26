@@ -200,7 +200,11 @@ func (s *selection) collect(name, src string, root syntax.Node, stage string) {
 				break
 			}
 			first := call.Args[0]
-			cmd := path.Base(strings.Trim(snippet(first), "'\""))
+			command := rules.LiteralWord(first)
+			if command == "" {
+				break
+			}
+			cmd := path.Base(command)
 			step := observe(first)
 			// Keep patch input redirections, but exclude environment assignments
 			// and here-doc bodies that are unrelated to attribution.
@@ -235,7 +239,6 @@ func (s *selection) collect(name, src string, root syntax.Node, stage string) {
 				}
 				if dir.File != "" {
 					s.sources.add(dir)
-
 				}
 				s.sources.add(step)
 			}
@@ -246,25 +249,47 @@ func (s *selection) collect(name, src string, root syntax.Node, stage string) {
 
 func dependencyCommand(cmd string, args []*syntax.Word) bool {
 	switch cmd {
+	case "python", "python3":
+		if len(args) < 3 || rules.LiteralWord(args[0]) != "-m" || rules.LiteralWord(args[1]) != "pip" {
+			return false
+		}
+		cmd, args = "pip", args[2:]
 	case "npm", "pnpm", "yarn", "bun", "npx", "cargo", "pip", "pip3", "go":
 	default:
 		return false
 	}
-	for _, arg := range args {
-		verb := arg.Lit()
+	for len(args) > 0 {
+		verb := rules.LiteralWord(args[0])
+		args = args[1:]
+		if verb == "--prefix" && len(args) > 0 {
+			args = args[1:]
+			continue
+		}
 		if strings.HasPrefix(verb, "-") {
 			continue
 		}
-		if cmd == "npx" {
-			return true
+		if verb == "" {
+			return false
 		}
-		switch verb {
-		case "install", "i", "add", "ci", "exec", "x", "get", "fetch":
+		switch cmd {
+		case "npx":
 			return true
-		case "build":
-			return cmd == "cargo" || cmd == "go"
-		case "run", "test":
-			return cmd == "go"
+		case "go":
+			switch verb {
+			case "get", "install", "build", "run", "test":
+				return true
+			case "mod":
+				return len(args) > 0 && rules.LiteralWord(args[0]) == "download"
+			}
+		case "cargo":
+			return verb == "build" || verb == "fetch" || verb == "install"
+		case "pip", "pip3":
+			return verb == "install"
+		default:
+			switch verb {
+			case "install", "i", "add", "ci", "exec", "x":
+				return true
+			}
 		}
 		return false
 	}
