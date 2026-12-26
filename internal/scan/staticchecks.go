@@ -49,7 +49,9 @@ func MergeStaticChecks(v Verdict, static []Check) Verdict {
 	}
 	if v.Checks != nil {
 		combined := dedupeChecks(append(append([]Check{}, v.Checks...), static...))
-		return VerdictFromChecks(combined)
+		out := VerdictFromChecks(combined)
+		out.Synopsis = v.Synopsis
+		return out
 	}
 
 	sv := VerdictFromChecks(dedupeChecks(static))
@@ -76,7 +78,9 @@ func dedupeChecks(in []Check) []Check {
 		if i, ok := seen[k]; ok {
 			// The model and a rule reported the same thing: keep one, but
 			// do not lose the fact that a rule with no benign form saw it.
-			out[i].Static = out[i].Static || c.Static
+			if c.Static || (!out[i].Triggered && c.Triggered) {
+				out[i] = c
+			}
 			continue
 		}
 		seen[k] = len(out)

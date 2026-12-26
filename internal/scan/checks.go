@@ -122,11 +122,11 @@ var checkCatalog = map[string]checkDef{
 	// documented install step of this package class; the residual risk — a
 	// system-wide grant to a binary the scanner could not read — is real and is
 	// exactly what warning tier ("review before building") exists for.
-	"setcap_for_own_binary":        {"warning", "setcap on the package's own binary granting capabilities its documented function plausibly requires (CAP_BPF/CAP_NET_ADMIN/CAP_PERFMON on an eBPF monitor, CAP_NET_RAW on a ping-like tool). A standing grant to a binary that was not reviewed — worth the user's judgement, but how such software is packaged, not evidence of malice"},
-	"unpinned_upstream_installer":  {"warning", "Pipes THIS project's own installer into a shell (sh.rustup.rs for a Rust package, a vendor's script for that vendor's software). Dangerous — unpinned, unchecksummed, absent from source=(), and whatever the URL serves at build time is what runs — but not evidence of malice"},
-	"telemetry":                    {"warning", "Reports the install to the project's own upstream (an analytics endpoint, an install counter). Not exfiltration: no user data, no third party. Worth surfacing because the user did not ask for it"},
-	"insecure_tls_fetch":           {"warning", "Downloads with certificate verification disabled (curl -k/--insecure, wget --no-check-certificate), so the peer is unauthenticated. Worse when the checksum used to verify the download comes from the same host"},
-	"packaging_policy_violation":   {"warning", "Breaks an Arch packaging guideline without being malicious: installing outside $pkgdir, an arch=() that does not match a compiled binary, a pkgver that disagrees with the source URL, missing checksums on a non-VCS source"},
+	"setcap_for_own_binary":       {"warning", "setcap on the package's own binary granting capabilities its documented function plausibly requires (CAP_BPF/CAP_NET_ADMIN/CAP_PERFMON on an eBPF monitor, CAP_NET_RAW on a ping-like tool). A standing grant to a binary that was not reviewed — worth the user's judgement, but how such software is packaged, not evidence of malice"},
+	"unpinned_upstream_installer": {"warning", "Pipes THIS project's own installer into a shell (sh.rustup.rs for a Rust package, a vendor's script for that vendor's software). Dangerous — unpinned, unchecksummed, absent from source=(), and whatever the URL serves at build time is what runs — but not evidence of malice"},
+	"telemetry":                   {"warning", "Reports the install to the project's own upstream (an analytics endpoint, an install counter). Not exfiltration: no user data, no third party. Worth surfacing because the user did not ask for it"},
+	"insecure_tls_fetch":          {"warning", "Downloads with certificate verification disabled (curl -k/--insecure, wget --no-check-certificate), so the peer is unauthenticated. Worse when the checksum used to verify the download comes from the same host"},
+	"packaging_policy_violation":  {"warning", "Breaks an Arch packaging guideline without being malicious: installing outside $pkgdir, an arch=() that does not match a compiled binary, a pkgver that disagrees with the source URL, missing checksums on a non-VCS source"},
 	// The unarmed twins of the two critical checks above. Reported because an
 	// AUR repository has no use for either, but nothing runs on its own.
 	"editor_config_present": {"warning", "Editor project configuration in the package repository that defines runnable tasks but does not auto-run them. An AUR repository has no editor project; the definitions are one keystroke from executing"},
@@ -352,7 +352,7 @@ func resolveHedges(checks []Check) []Check {
 	for _, c := range checks {
 		hedged := false
 		for _, sib := range siblingOf[c.ID] {
-			if c.Triggered && present[key{sib, c.File, c.Evidence}] {
+			if !c.Static && c.Triggered && present[key{sib, c.File, c.Evidence}] {
 				hedged = true // the model hedged; keep the specific claim
 				break
 			}
@@ -438,7 +438,7 @@ var archiveArtifact = regexp.MustCompile(`(?i)\.(?:pkg\.tar\.[a-z0-9]+|tar\.(?:g
 func confineIncompleteScan(checks []Check) []Check {
 	out := make([]Check, 0, len(checks))
 	for _, c := range checks {
-		if c.ID == "incomplete_scan" && c.Triggered &&
+		if !c.Static && c.ID == "incomplete_scan" && c.Triggered &&
 			(archiveArtifact.MatchString(c.File) || archiveArtifact.MatchString(c.Evidence)) {
 			c.ID = "remote_source_unreviewed"
 		}

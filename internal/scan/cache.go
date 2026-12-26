@@ -34,7 +34,7 @@ import (
 // upgraded aurscan ignores entries written by an incompatible older one.
 // v2: Tier-2 checklist verdict derivation (discussion #56). The prompt and the
 // verdict policy changed, so v1 entries must not be replayed under v2 rules.
-const cacheVersion = "v14" // v14: confidence graded by evidence kind (stored verdicts carry it); OBF-005
+const cacheVersion = "v15" // preserve static evidence during normalization
 
 // defaultCacheTTL bounds how long a stored verdict is served. The key already
 // captures package/prompt/instructions/model, so a shorter-lived opinion is not

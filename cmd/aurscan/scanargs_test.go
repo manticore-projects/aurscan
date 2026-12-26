@@ -45,3 +45,10 @@ func TestNotFoundNeverPasses(t *testing.T) {
 		t.Fatalf("meta = %q", m)
 	}
 }
+
+func TestOnlyTriggeredIDs(t *testing.T) {
+	got := checkIDs([]scan.Check{{ID: "inactive"}, {ID: "yes", Triggered: true}, {ID: "yes", Triggered: true}})
+	if len(got) != 1 || got[0] != "yes" {
+		t.Fatal(got)
+	}
+}

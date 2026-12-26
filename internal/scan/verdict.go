@@ -88,7 +88,8 @@ type Result struct {
 	// fallback verdict is a *degraded* scan: the primary scanner was unavailable,
 	// so the unattended build-hook path treats a fallback-produced OK as needing
 	// confirmation rather than an automatic pass.
-	Fallback bool
+	Fallback     bool
+	FallbackNote string // retained when static evidence regenerates the summary
 	// Model is the resolved model id that produced this verdict (discussion #56),
 	// recorded so runs are comparable across time and machines and so a cross-
 	// backend difference is explainable rather than mysterious. May be empty for
@@ -206,8 +207,9 @@ func Scan(pkg string, files Files, sig Signals) Result {
 // verdict and annotating its summary so the degraded scan is visible in every
 // output path.
 func finishResult(pkg string, v Verdict, u Usage, fallback bool, be Backend) Result {
+	var note string
 	if fallback {
-		note := "[verdict from fallback backend " + backendLabel(be) +
+		note = "[verdict from fallback backend " + backendLabel(be) +
 			"; earlier backend(s) in the chain failed]"
 		if s := strings.TrimSpace(v.Summary); s != "" {
 			v.Summary = s + " " + note
@@ -215,7 +217,7 @@ func finishResult(pkg string, v Verdict, u Usage, fallback bool, be Backend) Res
 			v.Summary = note
 		}
 	}
-	return Result{Pkg: pkg, V: v, Usage: u, Fallback: fallback}
+	return Result{Pkg: pkg, V: v, Usage: u, Fallback: fallback, FallbackNote: note}
 }
 
 func buildPrompt(pkg string, files Files, sig Signals) string {

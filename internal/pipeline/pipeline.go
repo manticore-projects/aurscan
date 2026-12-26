@@ -185,19 +185,29 @@ func sanitizeURL(u string) string {
 // to checks (rules.FloorChecks) and the whole thing is re-derived by the same
 // deriveVerdict that handles the model's answers.
 //
-// The result is that scan.MergeStaticChecks, not this function, decides the
-// verdict — and it can only ever raise it, because deriveVerdict is monotone in
-// the set of triggered checks.
+// Keep operational diagnostics separate from the evidence for the verdict.
 func applyFloor(res scan.Result, hits []rules.Hit) scan.Result {
-	// A failed scan is already fail-closed; leave its diagnostics intact.
 	if res.Failed {
+		if len(hits) > 0 {
+			diagnostic := res.V.Summary
+			res.V = rulesOnlyVerdict(res.Pkg, hits, "model review failed").V
+			if res.V.Verdict == "OK" {
+				res.V.Verdict = "SUSPICIOUS"
+				res.V.Confidence = 0
+			}
+			res.V.Summary = diagnostic
+		}
 		return res
 	}
 	static := staticChecks(hits, StrictFloor())
 	if len(static) == 0 {
 		return res
 	}
+	summary := res.V.Summary
 	res.V = scan.MergeStaticChecks(res.V, static)
+	if res.FallbackNote != "" && res.V.Summary != summary {
+		res.V.Summary += " " + res.FallbackNote
+	}
 	return res
 }
 

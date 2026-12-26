@@ -485,7 +485,7 @@ func checkIDs(checks []scan.Check) []string {
 	seen := map[string]bool{}
 	out := []string{}
 	for _, c := range checks {
-		if c.ID == "" || seen[c.ID] {
+		if !c.Triggered || c.ID == "" || seen[c.ID] {
 			continue
 		}
 		seen[c.ID] = true
