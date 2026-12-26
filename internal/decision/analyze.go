@@ -12,8 +12,12 @@ type Decider interface {
 	Decide(context.Context, Request) (Response, error)
 }
 
+func NewResult(cfg Config, status string) Result {
+	return Result{Provider: cfg.Provider, Model: cfg.Model, Mode: cfg.Mode, Advisory: true, QuestionVersion: QuestionVersion, Status: status}
+}
+
 func Analyze(ctx context.Context, cfg Config, d Decider, files map[string]string, hits []rules.Hit) Result {
-	result := Result{Provider: cfg.Provider, Model: cfg.Model, Mode: cfg.Mode, Advisory: true, QuestionVersion: QuestionVersion, Status: "skipped"}
+	result := NewResult(cfg, "skipped")
 	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 	candidates, err := Candidates(files, hits)

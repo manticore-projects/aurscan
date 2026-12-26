@@ -10,11 +10,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/manticore-projects/aurscan/internal/decision"
 	"github.com/manticore-projects/aurscan/internal/rules"
 )
 
 const (
-	maxFileBytes = 64 * 1024
+	// MaxFileBytes is also the cutoff for potentially truncated standalone inputs.
+	MaxFileBytes = 64 * 1024
 	// maxTotalBytes was 240 KB, which truncated ordinary patch-heavy packages:
 	// openssl-1.1 ships 41 patches totalling 382 KB, so its tail was silently
 	// dropped. Model context is no longer the binding constraint it was when
@@ -79,10 +81,11 @@ var Rank = map[string]int{"OK": 0, "SUSPICIOUS": 1, "MALICIOUS": 2}
 // unparseable output) rather than reflecting a genuine model judgement; callers
 // that map results to exit codes use it to distinguish failure from a low score.
 type Result struct {
-	Pkg    string
-	V      Verdict
-	Usage  Usage
-	Failed bool
+	Decision *decision.Result // per invocation, outside the cached verdict
+	Pkg      string
+	V        Verdict
+	Usage    Usage
+	Failed   bool
 	// Fallback is true when the winning genuine verdict came from a non-primary
 	// backend in the chain (an earlier backend failed and we fell through). A
 	// fallback verdict is a *degraded* scan: the primary scanner was unavailable,
@@ -534,7 +537,7 @@ func CollectDir(dir string) (Files, error) {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, p)
-		if !rules.CollectSizeOK(rel, info.Size(), maxFileBytes) || total > maxTotalBytes {
+		if !rules.CollectSizeOK(rel, info.Size(), MaxFileBytes) || total > maxTotalBytes {
 			// Record the omission instead of dropping the name: absent and
 			// "present but not read" are different facts, and only one of them
 			// is about the package.
@@ -546,7 +549,7 @@ func CollectDir(dir string) (Files, error) {
 			files[rel] = rules.OmittedContent
 			return nil
 		}
-		rules.AddCollected(files, rel, data, int64(info.Mode().Perm()), maxFileBytes, &total, maxTotalBytes)
+		rules.AddCollected(files, rel, data, int64(info.Mode().Perm()), MaxFileBytes, &total, maxTotalBytes)
 		return nil
 	})
 	if err != nil {
@@ -609,8 +612,8 @@ func CollectFile(path string) (Files, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxFileBytes {
-		data = data[:maxFileBytes]
+	if len(data) > MaxFileBytes {
+		data = data[:MaxFileBytes]
 	}
 	if !isTexty(data) {
 		return nil, fmt.Errorf("%s is not a text file", path)
@@ -620,7 +623,7 @@ func CollectFile(path string) (Files, error) {
 
 // CollectStdin reads a PKGBUILD from r (stdin) for scripting (issue #18).
 func CollectStdin(r io.Reader) (Files, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxFileBytes))
+	data, err := io.ReadAll(io.LimitReader(r, MaxFileBytes))
 	if err != nil {
 		return nil, err
 	}

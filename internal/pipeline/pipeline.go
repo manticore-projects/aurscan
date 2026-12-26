@@ -12,17 +12,21 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/manticore-projects/aurscan/internal/decision"
 	"github.com/manticore-projects/aurscan/internal/fetch"
-
 	"github.com/manticore-projects/aurscan/internal/rules"
 	"github.com/manticore-projects/aurscan/internal/scan"
 )
 
-// Run scans one package. rep is optional pre-formatted reputation text.
+// Scanner carries an optional, invocation-scoped advisory for manual scans.
+// The zero value runs the standard pipeline, including in build hooks.
+type Scanner struct {
+	Config  decision.Config
+	Decider decision.Decider
+}
+
 func Run(pkg string, files scan.Files, rep string) scan.Result {
-	res := run(pkg, files, rep)
-	res.Reviewed, res.Data, res.Unread = coverage(files)
-	return res
+	return Scanner{}.Run(pkg, files, rep)
 }
 
 // coverage counts what the scan saw of the AUR repository itself — the scope
@@ -43,7 +47,7 @@ func coverage(files scan.Files) (reviewed, data, unread int) {
 	return reviewed, data, unread
 }
 
-func run(pkg string, files scan.Files, rep string) scan.Result {
+func (s Scanner) Run(pkg string, files scan.Files, rep string) scan.Result {
 	// Opt-in: retrieve the scripts this package pipes into a shell, so the
 	// reviewer sees what the URL serves rather than having to curl it by hand.
 	// Purely additive — see fetchRemoteScripts.
@@ -51,10 +55,37 @@ func run(pkg string, files scan.Files, rep string) scan.Result {
 		fetchRemoteScripts(files)
 	}
 	hits := rules.Scan(files)
+	res := s.primary(pkg, files, rep, hits)
+	res.Reviewed, res.Data, res.Unread = coverage(files)
+	if s.Decider != nil && !AllowRulesOnly() && (s.Config.Mode == "local" || s.Config.Mode == "hybrid") {
+		var advisory decision.Result
+		switch {
+		case rules.Floor(hits, StrictFloor()) == "MALICIOUS":
+			advisory = decision.NewResult(s.Config, "skipped")
+		case res.Unread > 0 || len(files["PKGBUILD"]) >= scan.MaxFileBytes:
+			advisory = decision.NewResult(s.Config, "incomplete")
+		default:
+			advisory = decision.Analyze(context.Background(), s.Config, s.Decider, files, hits)
+		}
+		res.Decision = &advisory
+	}
+	return res
+}
+
+func (s Scanner) primary(pkg string, files scan.Files, rep string, hits []rules.Hit) scan.Result {
 
 	// Forced rules-only mode (AURSCAN_RULES_ONLY=1): skip the model entirely.
 	if AllowRulesOnly() {
 		return rulesOnlyVerdict(pkg, hits, "static rules only (AURSCAN_RULES_ONLY)")
+	}
+
+	// Local mode must bypass backend discovery, even with a configured chain.
+	if s.Config.Mode == "local" {
+		r := rulesOnlyVerdict(pkg, hits, "static rules only (local decision mode)")
+		if RequireLLM() {
+			return requireLLMVerdict(r)
+		}
+		return r
 	}
 
 	sig := scan.Signals{StaticFindings: formatHits(hits), Reputation: rep}
