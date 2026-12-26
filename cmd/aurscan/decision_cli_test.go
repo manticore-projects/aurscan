@@ -44,6 +44,11 @@ func TestDecisionCLI(t *testing.T) {
 		Score    int
 		Failed   bool
 	}
+	for _, scriptMode := range []string{"--json", "--score"} {
+		if data, code := run(scriptMode, "-", "--decision=invalid"); code != 255 || data != "" {
+			t.Fatal(code, data)
+		}
+	}
 	data, code := run("--json", "-", "--decision=local")
 	if err := json.Unmarshal([]byte(data), &out); err != nil || code != 0 || out.Failed || out.Decision == nil || out.Decision.Status != "completed" || out.Decision.Usage.InputTokens != 78 || len(out.Decision.Answers) != 1 || out.Decision.Answers[0].Evidence[0].Line != 2 {
 		t.Fatalf("exit %d: %s", code, data)

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -91,7 +92,12 @@ func main() {
 		yay.ParuWrapper(args)
 		return
 	}
-	if yay.IsEditHook(argv0) {
+	editHook := yay.IsEditHook(argv0)
+	if hookDecisionConflict(editHook, args) {
+		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--decision is only supported for manual scans")
+		os.Exit(3)
+	}
+	if editHook {
 		yay.EditHook(args)
 		return
 	}
@@ -197,11 +203,15 @@ func main() {
 		return
 	}
 
-	args, scanner, err := manualOptions(args)
+	rest, scanner, err := manualOptions(args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+err.Error())
+		if slices.Contains(args, "--score") || slices.Contains(args, "--json") {
+			os.Exit(255)
+		}
 		os.Exit(3)
 	}
+	args = rest
 	if len(args) == 0 {
 		fmt.Println(usage)
 		return

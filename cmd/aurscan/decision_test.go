@@ -52,3 +52,29 @@ func TestManualOptions(t *testing.T) {
 		t.Fatal(args, s, err)
 	}
 }
+
+func TestRejectAdvisoryInHooks(t *testing.T) {
+	for _, cmd := range []string{"--edit-hook", "--prebuild", "--upgrade-select"} {
+		for _, args := range [][]string{{cmd, ".", "--decision=local"}, {"--decision=local", cmd, "."}} {
+			if !hookDecisionConflict(false, args) {
+				t.Errorf("accepted %v", args)
+			}
+		}
+		if hookDecisionConflict(false, []string{cmd, "."}) {
+			t.Error("rejected normal hook")
+		}
+	}
+	if !hookDecisionConflict(true, []string{"--decision=hybrid", "."}) {
+		t.Error("accepted aurscan-edit")
+	}
+}
+
+func TestScoreIgnoresAdvisoryOnlyOptions(t *testing.T) {
+	t.Setenv("AURSCAN_DECISION_TIMEOUT", "invalid")
+	t.Setenv("AURSCAN_RULES_ONLY", "")
+	t.Setenv("AURSCAN_REQUIRE_LLM", "")
+	_, s, err := manualOptions([]string{"--decision=local", "--score", "-"})
+	if err != nil || s.Decider != nil || s.Config.Mode != "local" {
+		t.Fatal(s, err)
+	}
+}

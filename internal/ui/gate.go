@@ -137,7 +137,7 @@ func printVerdict(r scan.Result) {
 	if r.V.Synopsis != "" {
 		fmt.Printf("  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
 	}
-	if r.V.Summary != "" && showDerivedSummary(r.V) {
+	if r.V.Summary != "" && (r.Fallback || showDerivedSummary(r.V)) {
 		fmt.Printf("  %s\n", WrapLine(r.V.Summary, w-len(IndentBody), IndentBody))
 	}
 	printFindings(os.Stdout, r.V.Findings, w, true)
@@ -289,7 +289,7 @@ func GateViaChoice(results []scan.Result, in io.Reader, out io.Writer, strict, a
 		if r.V.Synopsis != "" {
 			fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
 		}
-		if r.V.Summary != "" && showDerivedSummary(r.V) {
+		if r.V.Summary != "" && (r.Fallback || showDerivedSummary(r.V)) {
 			fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Summary, w-len(IndentBody), IndentBody))
 		}
 		printFindings(out, r.V.Findings, w, false)
@@ -345,7 +345,7 @@ func SelectChoice(r scan.Result, in io.Reader, out io.Writer) Decision {
 	if r.V.Synopsis != "" {
 		fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
 	}
-	if r.V.Summary != "" && showDerivedSummary(r.V) {
+	if r.V.Summary != "" && (r.Fallback || showDerivedSummary(r.V)) {
 		fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Summary, w-len(IndentBody), IndentBody))
 	}
 	printFindings(out, r.V.Findings, w, false)
