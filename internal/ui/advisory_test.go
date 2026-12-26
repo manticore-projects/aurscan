@@ -10,7 +10,7 @@ import (
 
 func TestAdvisory(t *testing.T) {
 	d := decision.NewResult(decision.Config{Provider: "ollaya", Model: "d1:3b", Mode: "local"}, "completed")
-	d.Answers = []decision.Finding{{ID: "dependency_relationship", Answer: decision.Answer{Type: "choice", Choice: "unrelated", Confidence: new(.92)}, Evidence: []decision.Evidence{{File: "helper\x1b[31m.sh", Line: 7, Snippet: "secret"}}}}
+	d.Answers = []decision.Finding{{ID: "dependency_relationship", Answer: decision.Answer{Type: "choice", Choice: "unrelated", Probabilities: map[string]float64{"unrelated": .9}, Confidence: new(.92)}, Evidence: []decision.Evidence{{File: "helper\x1b[31m.sh", Line: 7, Snippet: "secret"}}}}
 	var out strings.Builder
 	printAdvisory(&out, d, 120)
 	for _, want := range []string{"Advisory", "d1:3b", "unrelated", "model confidence", "7"} {

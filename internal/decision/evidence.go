@@ -2,10 +2,10 @@ package decision
 
 import (
 	"encoding/json"
-	"maps"
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -38,10 +38,13 @@ type state struct {
 }
 
 type selection struct {
+	scripts               map[string]bool
+	unresolvedOrigin      bool
 	metadata              []string
 	sources, dependencies observations
 	reviewSource          bool
 	hasIdentity           bool
+	invalid               bool
 }
 
 // Candidates selects two narrow, independently answerable questions. Static
@@ -61,7 +64,16 @@ func Candidates(files map[string]string, hits []rules.Hit) ([]Candidate, error) 
 	if files["PKGBUILD"] == "" || rules.IsOmitted(files["PKGBUILD"]) {
 		return nil, ErrIncomplete
 	}
-	for _, name := range slices.Sorted(maps.Keys(files)) {
+	s.scripts = rules.InstallScripts(files)
+	// Read the package first so only helpers it references can contribute steps.
+	names := []string{"PKGBUILD"}
+	for name := range files {
+		if name != "PKGBUILD" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names[1:])
+	for _, name := range names {
 		src := files[name]
 		if strings.HasPrefix(name, "remote-fetch/") || rules.IsArchiveMember(name) || rules.IsArtifact(src) || rules.IsBinaryData(src) || rules.IsArchive(src) {
 			continue
@@ -71,10 +83,10 @@ func Candidates(files map[string]string, hits []rules.Hit) ([]Candidate, error) 
 			s.metadata = append(s.metadata, "lockfile present: "+name)
 			continue
 		}
-		if name != "PKGBUILD" && !strings.HasSuffix(name, ".install") && name != ".INSTALL" && !strings.HasSuffix(name, ".sh") {
+		if name != "PKGBUILD" && name != ".INSTALL" && !s.scripts[name] {
 			continue
 		}
-		if rules.IsOmitted(src) {
+		if rules.IsOmitted(src) || !utf8.ValidString(src) || strings.ContainsRune(src, 0) {
 			return nil, ErrIncomplete
 		}
 		file, err := syntax.NewParser().Parse(strings.NewReader(src), name)
@@ -82,12 +94,15 @@ func Candidates(files map[string]string, hits []rules.Hit) ([]Candidate, error) 
 			return nil, ErrIncomplete
 		}
 		s.collect(name, src, file, "")
+		if s.invalid {
+			return nil, ErrIncomplete
+		}
 	}
 
 	if !s.reviewSource {
 		s.sources = nil
 	}
-	if len(s.sources)+len(s.dependencies) > maxObservations || (s.reviewSource && len(s.sources) == 0) {
+	if len(s.sources)+len(s.dependencies) > maxObservations || (s.reviewSource && (s.unresolvedOrigin || len(s.sources) == 0)) {
 		return nil, ErrIncomplete
 	}
 	if len(s.sources)+len(s.dependencies) == 0 {
@@ -130,6 +145,11 @@ func (s *selection) collect(name, src string, root syntax.Node, stage string) {
 	syntax.Walk(root, func(node syntax.Node) bool {
 		switch n := node.(type) {
 		case *syntax.FuncDecl:
+			// Bash syntax also accepts unnamed functions, which cannot identify a package stage.
+			if n.Name == nil || n.Body == nil {
+				s.invalid = true
+				return false
+			}
 			s.collect(name, src, n.Body, n.Name.Value)
 			return false
 		case *syntax.Assign:
@@ -154,6 +174,20 @@ func (s *selection) collect(name, src string, root syntax.Node, stage string) {
 						continue
 					}
 					step := observe(elem.Value)
+					// A variable in the origin can hide the host the rule flagged.
+					// A variable in a release filename leaves that host visible.
+					origin := strings.Trim(step.Snippet, "'\"")
+					if _, v, ok := strings.Cut(origin, "::"); ok {
+						origin = v
+					}
+					if _, v, ok := strings.Cut(origin, "://"); ok {
+						origin = v
+					}
+					host, _, _ := strings.Cut(origin, "/")
+					if strings.ContainsAny(host, "$`") {
+						s.unresolvedOrigin = true
+					}
+
 					if strings.Contains(step.Snippet, ".patch") || strings.Contains(step.Snippet, ".diff") {
 						s.reviewSource = true
 					}
@@ -179,17 +213,29 @@ func (s *selection) collect(name, src string, root syntax.Node, stage string) {
 			step.Snippet = src[first.Pos().Offset():end]
 			switch {
 			case dependencyCommand(cmd, call.Args[1:]):
+				if dir.File != "" {
+					s.dependencies.add(dir)
+				}
 				s.dependencies.add(step)
 			case cmd == "cd":
 				dir = step
 			case cmd == "curl" || cmd == "wget":
 				s.sources.add(step)
-			case cmd == "patch" || strings.HasSuffix(cmd, ".sh") ||
+			case cmd == "patch" || strings.HasSuffix(cmd, ".sh") || strings.HasSuffix(cmd, ".bash") ||
 				((cmd == "bash" || cmd == "sh" || cmd == "source" || cmd == ".") && len(call.Args) > 1):
 				s.reviewSource = true
+				if name == "PKGBUILD" {
+					script := first
+					if cmd == "bash" || cmd == "sh" || cmd == "." || cmd == "source" {
+						script = call.Args[1]
+					}
+					if helper := strings.TrimPrefix(strings.Trim(snippet(script), "'\""), "./"); strings.HasSuffix(helper, ".sh") || strings.HasSuffix(helper, ".bash") {
+						s.scripts[helper] = true
+					}
+				}
 				if dir.File != "" {
 					s.sources.add(dir)
-					dir = observation{}
+
 				}
 				s.sources.add(step)
 			}

@@ -19,7 +19,7 @@ type fakeProvider struct {
 func (p *fakeProvider) Decide(ctx context.Context, req decision.Request) (decision.Response, error) {
 	p.calls++
 	return decision.Response{Answers: map[string]decision.Answer{
-		"dependency_relationship": {Type: "choice", Choice: "unrelated", Confidence: new(0.99)},
+		"dependency_relationship": {Type: "choice", Choice: "unrelated", Probabilities: map[string]float64{"unrelated": .9}, Confidence: new(0.99)},
 	}, Usage: decision.Usage{InputTokens: 120}}, p.err
 }
 

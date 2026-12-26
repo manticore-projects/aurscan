@@ -137,3 +137,19 @@ func BenchmarkCandidates(b *testing.B) {
 		}
 	}
 }
+
+func TestEvidenceRelationships(t *testing.T) {
+	files := map[string]string{"PKGBUILD": "pkgname=demo\ninstall=postinst\nbuild(){ cd other && npm ci; }", "postinst": "post_install(){ bun install extra; }", "unreferenced.sh": "npm ci", "old.install": "npm install"}
+	got, err := Candidates(files, rules.Scan(files))
+	if err != nil || len(got) != 1 || len(got[0].Evidence) != 3 || got[0].Evidence[0].Snippet != "cd other" || got[0].Evidence[2].File != "postinst" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestUnresolvedSourceOrigin(t *testing.T) {
+	files := map[string]string{"PKGBUILD": "pkgname=tool\nurl=https://tool.example.org\n_patch=https://other.example.net/fix.patch\nsource=(\"https://tool.example.org/release.tar.gz\" \"$_patch\")\nprepare(){ patch < fix.patch; }"}
+	got, err := Candidates(files, rules.Scan(files))
+	if !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("ambiguous origin passed through: %+v %v", got, err)
+	}
+}

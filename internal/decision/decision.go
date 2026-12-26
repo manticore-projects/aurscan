@@ -68,7 +68,8 @@ type Evidence struct {
 }
 
 type Finding struct {
-	ID string `json:"id"`
+	ID           string `json:"id"`
+	Inconclusive bool   `json:"inconclusive"`
 	Answer
 	Evidence []Evidence `json:"evidence"`
 }
@@ -88,7 +89,7 @@ type Result struct {
 func (a Answer) Conclusive() bool {
 	switch a.Type {
 	case "choice":
-		return a.Choice != "unclear" && a.Confidence != nil && *a.Confidence >= 0.8
+		return a.Choice != "unclear" && a.Confidence != nil && *a.Confidence >= 0.8 && a.Probabilities[a.Choice] > 0.5
 	case "noul":
 		return a.Noul != nil && (*a.Noul <= 0.2 || *a.Noul >= 0.8)
 	}

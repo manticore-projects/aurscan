@@ -8,8 +8,9 @@ func TestClassify(t *testing.T) {
 		want bool
 	}{
 		{Answer{Type: "choice", Choice: "unclear", Confidence: new(0.99)}, false},
-		{Answer{Type: "choice", Choice: "upstream", Confidence: new(0.8)}, true},
+		{Answer{Type: "choice", Choice: "upstream", Confidence: new(0.8), Probabilities: map[string]float64{"upstream": 0.9}}, true},
 		{Answer{Type: "choice", Choice: "upstream", Confidence: new(0.799)}, false},
+		{Answer{Type: "choice", Choice: "upstream", Confidence: new(0.99), Probabilities: map[string]float64{"upstream": 0.5, "other": 0.5}}, false},
 		{Answer{Type: "noul", Noul: new(0.2)}, true},
 		{Answer{Type: "noul", Noul: new(0.21)}, false},
 		{Answer{Type: "noul", Noul: new(0.8)}, true},

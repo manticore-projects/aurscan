@@ -53,10 +53,11 @@ func Analyze(ctx context.Context, cfg Config, d Decider, files map[string]string
 	result.Status = "completed"
 	for _, c := range candidates {
 		a := resp.Answers[c.ID]
-		if !a.Conclusive() {
+		inconclusive := !a.Conclusive()
+		if inconclusive {
 			result.Status = "inconclusive"
 		}
-		result.Answers = append(result.Answers, Finding{ID: c.ID, Answer: a, Evidence: c.Evidence})
+		result.Answers = append(result.Answers, Finding{ID: c.ID, Inconclusive: inconclusive, Answer: a, Evidence: c.Evidence})
 	}
 	return result
 }

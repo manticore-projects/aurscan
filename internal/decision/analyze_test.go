@@ -28,7 +28,7 @@ func TestAnalysisStates(t *testing.T) {
 				if _, ok := ctx.Deadline(); !ok || r.Model != "d1:3b" || len(r.Questions) != 1 {
 					t.Fatal("missing deadline or unexpected request", r)
 				}
-				return Response{Answers: map[string]Answer{"dependency_relationship": {Type: "choice", Choice: "project_dependency", Confidence: &tc.confidence}}}, tc.err
+				return Response{Answers: map[string]Answer{"dependency_relationship": {Type: "choice", Choice: "project_dependency", Confidence: &tc.confidence, Probabilities: map[string]float64{"project_dependency": .9}}}}, tc.err
 			})
 			result := Analyze(t.Context(), cfg, d, files, rules.Scan(files))
 			if !result.Advisory || result.Status != tc.status || (tc.err == nil) != (len(result.Answers) == 1) {
