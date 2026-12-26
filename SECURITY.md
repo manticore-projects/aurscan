@@ -64,6 +64,27 @@ aurscan is a scanner, so the interesting failures are not the usual ones.
 - Anything requiring the attacker to already control the machine running the
   scan.
 
+## Local decision advisories
+
+Decision mode is off by default. Enable it only with a trusted local service.
+The client accepts literal loopback IP addresses, bypasses proxy settings,
+refuses redirects and sends no API credentials. This restricts where the
+client connects. It cannot authenticate the process listening on a local
+HTTP port or control what that process logs or forwards.
+
+Package metadata, source URLs and selected commands are untrusted and can
+contain secrets or misleading instructions. They reach the local service and
+snippets appear in `--json`. Review that output before sharing it. The
+advisory client does not dump request bodies or provider replies in debug
+mode. In hybrid mode the primary backend retains its own network, logging
+and cache behavior. Switching to `--decision=off` restores normal backend
+discovery. Use `--rules-only` to prevent all model calls.
+
+A decision answer has no authority to clear a finding, approve a package,
+satisfy a required LLM review or supply commands to run. No advisory is
+stored in the verdict cache or included in a drafted report. Report any
+violation of these boundaries through the private channel above.
+
 ## What aurscan does not protect you from
 
 Stated plainly because a security policy that oversells its tool is worse than

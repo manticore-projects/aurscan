@@ -84,6 +84,26 @@ Prompt instructions are advice. If a property must hold, enforce it in Go —
 that is why `resolveHedges`, `confineIncompleteScan` and `collapsePerPackage`
 exist alongside prompt text saying the same thing.
 
+## Changing decision advisories
+
+Keep provider responses separate from verdict policy. Add a positive example,
+a close negative and an incomplete input for each change to evidence selection.
+Version the question catalog and evidence format together. Update the
+[decision corpus](testdata/decision/README.md) without moving a package family
+between calibration and evaluation splits. Keep live inference opt-in.
+
+```bash
+go test -mod=vendor ./internal/decision ./internal/pipeline ./cmd/aurscan ./cmd/aurscan-eval
+go test -run '^$' -fuzz '^FuzzCandidates$' -fuzztime=60s ./internal/decision
+go test -run '^$' -fuzz '^FuzzDecisionResponse$' -fuzztime=60s ./internal/decision
+go test -run '^$' -bench=. -benchmem -count=10 ./internal/decision ./internal/pipeline
+```
+
+The benchmarks isolate Go work using a fake provider. The evaluation command
+measures local inference separately. Record model tag, revision, hardware,
+abstentions and provider errors with any comparison. Synthetic examples alone
+cannot justify promoting a question to an installation gate.
+
 ## Fuzzing
 
 The rule engine consumes attacker-chosen bytes by definition. `go test ./...`

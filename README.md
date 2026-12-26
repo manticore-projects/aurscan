@@ -57,6 +57,7 @@ Two stages do the work. Fast, offline **static rules** catch the known campaign 
 - [How it hooks into yay and paru](#how-it-hooks-into-yay-and-paru)
 - [Authentication](#authentication)
 - [Usage](#usage)
+  - [Experimental decision advisories](#experimental-decision-advisories)
 - [Configuration](#configuration)
 - [Cost and tokens](#cost-and-tokens)
 - [Customising detection](#customising-detection)
@@ -414,6 +415,41 @@ Buffered keystrokes are flushed right before the prompt, so mashing <kbd>Enter</
 
 **Exit codes:** `0` clean/approved · `1` suspicious-abort · `2` malicious-abort · `3` operational error — including a run where no target could be scanned, such as a name the AUR does not know. A missing name among other packages is listed as not scanned and blocks the run; it never counts as clean. An existing file is always treated as a path: `aurscan ./PKGBUILD` scans that package directory.
 
+### Experimental decision advisories
+
+A local model can help you review whether a patch, helper or download appears to come from upstream and whether package manager commands appear to install this project’s dependencies. A legitimate downstream patch can come from a third party. An upstream script can still be dangerous.
+
+In [local testing](testdata/decision/README.md), the default model abstained on 156 of 160 held-out synthetic examples.
+
+**Advisories never change the primary verdict, score, checklist, installation prompt or exit code.** The mode determines which primary scanner runs.
+
+| Manual scan mode | Primary scanner | Advisory |
+|---|---|---|
+| `--decision=off` (default) | Normal backend discovery and static rules | None |
+| `--decision=local` | Static rules only, even with a configured backend | Local Ollaya |
+| `--decision=hybrid` | Normal scan, which can send package contents to a remote backend | Local Ollaya |
+| `--rules-only` | Static rules only | None, regardless of the decision mode |
+
+Use a trusted local **Ollaya** installation with its System One service running and the exact model tag installed. This API is separate from the Ollama chat setup above. Check `ollaya list` and, if needed, explicitly download the model with `ollaya pull d1:3b`. Aurscan never downloads models or starts services.
+
+```bash
+printf 'pkgname=demo\nbuild() { npm ci; }\n' | aurscan --decision=local --json -
+aurscan --decision=local ./builddir
+aurscan --decision=hybrid --json ./builddir
+aurscan --rules-only --json ./builddir
+```
+
+The mode flag overrides `AURSCAN_DECISION_MODE`. Manual package names, local paths, `--scan-file` and `--update-check` use the selected mode for each package. AUR lookups and optional `AURSCAN_FETCH_REMOTE=1` still use the network. **Build hooks and wrappers keep their normal backend settings**, even when the environment selects local mode for manual scans. An explicit decision flag combined with a built-in gate command is an error. Local mode conflicts with `AURSCAN_REQUIRE_LLM=1`. A decision answer cannot satisfy a required primary model review.
+
+`--json` adds a `decision` object only when enabled. It contains `advisory: true`, mode, provider, model, question version, status and, when available, usage and answers with file, line and snippet evidence. The top-level `cached` flag describes the primary verdict. Advisory requests are fresh even on a cache hit. `--score` uses the selected primary scanner and makes no advisory request.
+
+- `completed` means every selected question had a usable answer. The terminal shows the label, evidence locations and model confidence. The number describes that classification alone. It has no calibrated relationship to package safety.
+- `inconclusive` means at least one answer was `unclear`, had model confidence below 0.80 or lacked a majority probability. Inspect `answers[].inconclusive` before using a raw choice. The terminal suppresses uncertain labels.
+- `skipped` means there was no selected question or a deterministic rule already established a malicious verdict. `incomplete` means evidence was missing, unreadable, ambiguous or over budget.
+- `unavailable`, `timeout` and `invalid_response` leave the primary scan in force. A primary failure still sets `failed` and `--json` still exits 255.
+
+At most one request per eligible package contains selected package metadata and up to eight source or command observations, with a 16 KiB JSON state limit. Shell extraction is static and incomplete. Dynamically assembled commands and unusual package manager syntax can be missed. A standalone PKGBUILD at the 64 KiB collection limit is treated as potentially truncated. See [the evaluation results](testdata/decision/README.md) and [privacy boundaries](SECURITY.md#local-decision-advisories) before enabling this experiment.
+
 ### Script integration
 
 `--score` scans a single target and maps the result to an exit code: the **0–100 trust score** on success (higher is safer; MALICIOUS 0–33, SUSPICIOUS 34–66, OK 67–100), or `255` if the scan could not complete. The score also prints to stdout while the human-readable verdict goes to stderr, so it is clean to capture.
@@ -431,7 +467,7 @@ score=$(aurscan --score - < PKGBUILD)   # capture just the number
 
 Note that exit `0` means trust score 0 (most dangerous), so test the numeric value rather than relying on `&&`/`||`.
 
-**What the numbers are, and are not.** The score and the JSON `confidence` are fixed functions of which findings fired: no model emits them, and they are not probabilities. For SUSPICIOUS and MALICIOUS the confidence grades the *kind* of evidence, and the terminal shows it: **99** when a non-overridable rule fired (a behaviour with no benign form), **85–95** for critical findings the model judged, **55–80** for warnings only — "worth a look", not evidence of fraud. It is a chosen scale, not a measured probability. For OK it is a constant 95 (score 98): a clean result is a clean result, and an info note does not lower it. The terminal shows no percentage for OK at all, because "95%" next to a clean package reads as the chance it is benign, which nothing here is calibrated to state. It shows what aurscan vouches for instead: how much of the packaging — the AUR repository — was reviewed. The software the package downloads and builds is outside that scope.
+**What the numbers are, and are not.** The score and the top-level JSON `confidence` are fixed functions of which findings fired: no model emits them, and they are not probabilities. For SUSPICIOUS and MALICIOUS the confidence grades the *kind* of evidence, and the terminal shows it: **99** when a non-overridable rule fired (a behaviour with no benign form), **85–95** for critical findings the model judged, **55–80** for warnings only — "worth a look", not evidence of fraud. It is a chosen scale, not a measured probability. For OK it is a constant 95 (score 98): a clean result is a clean result, and an info note does not lower it. The terminal shows no percentage for OK at all, because "95%" next to a clean package reads as the chance it is benign, which nothing here is calibrated to state. It shows what aurscan vouches for instead: how much of the packaging — the AUR repository — was reviewed. The software the package downloads and builds is outside that scope.
 
 ### Debugging the model
 
@@ -461,6 +497,11 @@ aurscan --debug --score ./PKGBUILD
 | `AURSCAN_INSTRUCTIONS` | — | path to extra auditor instructions (appended) |
 | `AURSCAN_PROMPT_CACHE` | — | `0` = do not send a prompt-cache breakpoint. On by default: the ~4,200-token system prompt is identical on every call, so caching it turns ~70% of the input into cache reads at a tenth of the price |
 | `AURSCAN_PROMPT_CACHE_TTL` | `5m` | `1h` = keep the cached prompt for an hour at twice the write price. Worth it only when scans are minutes apart |
+| `AURSCAN_DECISION_MODE` | `off` | Manual scans only. Choose `off`, `local` or `hybrid` |
+| `AURSCAN_DECISION_PROVIDER` | `ollaya` | Only supported decision provider |
+| `AURSCAN_DECISION_MODEL` | `d1:3b` | Installed model ID including its tag |
+| `AURSCAN_DECISION_URL` | `http://127.0.0.1:11435/v1/systemone` | Full HTTP(S) endpoint with a literal loopback IP |
+| `AURSCAN_DECISION_TIMEOUT` | `15` | Positive integer seconds per package, independent of the primary model timeout |
 | `AURSCAN_RULES_ONLY` | — | `1` = static rules only, never call a model |
 | `AURSCAN_REQUIRE_LLM` | — | `1` = a scan with no LLM backend available is SUSPICIOUS (failed), never `OK`. Guards against a backend that silently disappears from the hook environment. Contradicts `AURSCAN_RULES_ONLY=1`; setting both is a startup error |
 | `AURSCAN_SELECT_SCAN` | — | `1` = with the yay v13 hook, also scan AUR upgrades at selection time so a flagged one can be skipped in the same run. Scans each upgrade twice (see *Skipping one package*) |
@@ -564,6 +605,8 @@ An LLM is never perfectly deterministic, so the *same* PKGBUILD can otherwise ea
 
 ```
 cmd/aurscan/          entrypoint + argument dispatch
+cmd/aurscan-eval/     manual evaluation against the labeled decision corpus
+internal/decision/    evidence selection, local System One client and advisory results
 internal/scan/        prompt, backend calls, verdict parsing, usage/pricing
 internal/aur/         AUR RPC, in-memory snapshot fetch, recursive dep scan
 internal/rules/       deterministic static-rule catalog (offline pre-filter)

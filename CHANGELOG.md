@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Experimental, opt-in local Ollaya advisories for manual scans and JSON.
+  Choose `--decision=local` for a static primary scan or `--decision=hybrid`
+  to keep the normal backend. Build hooks keep their existing configuration.
+- A separate `aurscan-eval` command and 200 labeled synthetic examples.
+
+### Fixed
+- Static findings survive conflicting model answers and backend errors.
+  JSON `check_ids` now includes triggered checks only. Fallback diagnostics
+  and package descriptions survive a static merge. The verdict cache version
+  changed, so older results will be scanned again.
+
 ### Changed
 - The signed pacman repository is published as the last job of a tag build,
   after the release exists and `SHA256SUMS` is signed. It used to need a
