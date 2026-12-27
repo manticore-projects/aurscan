@@ -270,7 +270,33 @@ func TestGenerativeRejectsBadEnvelopes(t *testing.T) {
 	}
 }
 
+func TestGeminiTextParts(t *testing.T) {
+	const original = `{"thought":true,"text":"private"},{"text":LABELS}`
+	check := func(parts string, want error) {
+		t.Helper()
+		fixture := strings.Replace(generationFixtures["gemini"], original, parts, 1)
+		raw := fillGeneration(fixture, labels)
+		got, err := decodeGenerative(Config{Protocol: "gemini"}, generationRequest(), []byte(raw))
+		if err != want || err != nil && len(got.Answers) != 0 || err == nil && got.Answers["src"].Choice != "upstream" {
+			t.Errorf("parts %s: %v, %d answers, want %v", parts, err, len(got.Answers), want)
+		}
+	}
+	check(`{"text":LABELS}`, nil)
+	check(`{"thought":true,"text":"private","thoughtSignature":"sig"},{"text":LABELS,"extra":1}`, nil)
+	check(`{"text":LABELS},{"text":"extra"}`, ErrInvalidResponse)
+	check(`{"thought":true},{"text":LABELS}`, ErrInvalidResponse)
+	for _, field := range []string{
+		"functionCall", "functionResponse", "toolCall", "toolResponse",
+		"inlineData", "fileData", "executableCode", "codeExecutionResult",
+	} {
+		check(`{"text":LABELS,"`+field+`":{}}`, ErrInvalidResponse)
+		check(`{"thought":true,"text":"private","`+field+`":{}},{"text":LABELS}`, ErrInvalidResponse)
+		check(`{"thought":true,"`+field+`":{}},{"text":LABELS}`, ErrInvalidResponse)
+	}
+}
+
 func FuzzGenerativeResponse(f *testing.F) {
+	f.Add("gemini", fillGeneration(strings.Replace(generationFixtures["gemini"], `"text":LABELS`, `"text":LABELS,"functionCall":{"name":"unused"}`, 1), labels))
 	for protocol, fixture := range generationFixtures {
 		f.Add(protocol, fillGeneration(fixture, labels))
 		f.Add(protocol, fillGeneration(fixture, `{"src":null}`))

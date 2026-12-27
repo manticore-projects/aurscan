@@ -36,6 +36,25 @@ type textBlock struct {
 	Text string `json:"text"`
 }
 
+// Gemini Part data is a union. Reject non-text alternatives during decoding,
+// even on thought parts, without copying the payload or rejecting new metadata.
+type unsupportedGeminiData struct{}
+
+func (unsupportedGeminiData) UnmarshalJSON([]byte) error { return ErrInvalidResponse }
+
+type geminiPart struct {
+	InlineData          unsupportedGeminiData `json:"inlineData"`
+	FileData            unsupportedGeminiData `json:"fileData"`
+	FunctionCall        unsupportedGeminiData `json:"functionCall"`
+	FunctionResponse    unsupportedGeminiData `json:"functionResponse"`
+	ToolCall            unsupportedGeminiData `json:"toolCall"`
+	ToolResponse        unsupportedGeminiData `json:"toolResponse"`
+	ExecutableCode      unsupportedGeminiData `json:"executableCode"`
+	CodeExecutionResult unsupportedGeminiData `json:"codeExecutionResult"`
+	Text                string                `json:"text"`
+	Thought             bool                  `json:"thought"`
+}
+
 func extractGeneration(protocol string, raw []byte) (generation, error) {
 	switch protocol {
 	case "openai-chat":
@@ -171,11 +190,8 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 			Candidates []struct {
 				FinishReason string `json:"finishReason"`
 				Content      struct {
-					Role  string `json:"role"`
-					Parts []struct {
-						Text    string `json:"text"`
-						Thought bool   `json:"thought"`
-					} `json:"parts"`
+					Role  string       `json:"role"`
+					Parts []geminiPart `json:"parts"`
 				} `json:"content"`
 			} `json:"candidates"`
 			Usage struct {
@@ -196,10 +212,13 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 		}
 		var text string
 		for _, part := range c.Content.Parts {
+			if part.Text == "" {
+				return generation{}, ErrInvalidResponse
+			}
 			if part.Thought {
 				continue
 			}
-			if part.Text == "" || text != "" {
+			if text != "" {
 				return generation{}, ErrInvalidResponse
 			}
 			text = part.Text
