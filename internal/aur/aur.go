@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -201,12 +202,12 @@ func maxPkgs() int {
 // ScanRecursive scans the given root packages plus their AUR dependency
 // closure (official-repo deps are skipped). Progress is reported via the
 // optional onScan callback before each package is sent to the model.
-func ScanRecursive(roots []string, onScan func(pkg string, nfiles int)) []scan.Result {
+func ScanRecursive(ctx context.Context, roots []string, onScan func(pkg string, nfiles int), scanner pipeline.Scanner) []scan.Result {
 	var results []scan.Result
 	queue := append([]string(nil), roots...)
 	seen := map[string]bool{}
 	cap := maxPkgs()
-	for len(queue) > 0 && len(seen) < cap {
+	for ctx.Err() == nil && len(queue) > 0 && len(seen) < cap {
 		pkg := queue[0]
 		queue = queue[1:]
 		if seen[pkg] {
@@ -245,7 +246,10 @@ func ScanRecursive(roots []string, onScan func(pkg string, nfiles int)) []scan.R
 		if onScan != nil {
 			onScan(pkg, len(files))
 		}
-		results = append(results, pipeline.Run(pkg, files, rep))
+		results = append(results, scanner.RunContext(ctx, pkg, files, rep))
+		if ctx.Err() != nil {
+			break
+		}
 		for _, dep := range depsFromSrcinfo(files) {
 			if seen[dep] || PacmanHas(dep) {
 				continue

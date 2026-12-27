@@ -159,3 +159,11 @@ package() { make DESTDIR="$pkgdir" install; }`}
 		t.Errorf("clean package should carry no checks, got %v", r.V.Checks)
 	}
 }
+
+func TestFailureKeepsEvidence(t *testing.T) {
+	stubBackend(t, "broken.sh")
+	r := Run("worm", wormFiles(t), "")
+	if !r.Failed || r.V.Verdict != "MALICIOUS" || !checkIDs(r.V)["install_scriptlet_worm"] || !strings.Contains(r.V.Summary, "failed") {
+		t.Fatalf("lost diagnostic or evidence: %+v", r)
+	}
+}

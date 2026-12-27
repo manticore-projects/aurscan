@@ -121,3 +121,12 @@ func TestVerdictMeta(t *testing.T) {
 		t.Errorf("SUSPICIOUS meta = %q", m)
 	}
 }
+
+func TestSynopsisKeepsFallback(t *testing.T) {
+	r := scan.Result{V: scan.Verdict{Verdict: "OK", Synopsis: "Builds a package.", Summary: "Review from fallback backend."}, Fallback: true}
+	var b bytes.Buffer
+	GateVia([]scan.Result{r}, strings.NewReader(""), &b, false)
+	if !strings.Contains(b.String(), "fallback backend") {
+		t.Fatal(b.String())
+	}
+}

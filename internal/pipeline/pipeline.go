@@ -12,17 +12,21 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/manticore-projects/aurscan/internal/decision"
 	"github.com/manticore-projects/aurscan/internal/fetch"
-
 	"github.com/manticore-projects/aurscan/internal/rules"
 	"github.com/manticore-projects/aurscan/internal/scan"
 )
 
-// Run scans one package. rep is optional pre-formatted reputation text.
+// Scanner carries an optional, invocation-scoped advisory for manual scans.
+// The zero value runs the standard pipeline, including in build hooks.
+type Scanner struct {
+	Config  decision.Config
+	Decider decision.Decider
+}
+
 func Run(pkg string, files scan.Files, rep string) scan.Result {
-	res := run(pkg, files, rep)
-	res.Reviewed, res.Data, res.Unread = coverage(files)
-	return res
+	return Scanner{}.Run(pkg, files, rep)
 }
 
 // coverage counts what the scan saw of the AUR repository itself — the scope
@@ -43,7 +47,14 @@ func coverage(files scan.Files) (reviewed, data, unread int) {
 	return reviewed, data, unread
 }
 
-func run(pkg string, files scan.Files, rep string) scan.Result {
+func (s Scanner) Run(pkg string, files scan.Files, rep string) scan.Result {
+	return s.RunContext(context.Background(), pkg, files, rep)
+}
+
+func (s Scanner) RunContext(ctx context.Context, pkg string, files scan.Files, rep string) scan.Result {
+	if ctx.Err() != nil {
+		return scan.Result{Pkg: pkg, Failed: true, V: scan.Verdict{Verdict: "SUSPICIOUS", Summary: "scan canceled (fail-closed)"}}
+	}
 	// Opt-in: retrieve the scripts this package pipes into a shell, so the
 	// reviewer sees what the URL serves rather than having to curl it by hand.
 	// Purely additive — see fetchRemoteScripts.
@@ -51,10 +62,37 @@ func run(pkg string, files scan.Files, rep string) scan.Result {
 		fetchRemoteScripts(files)
 	}
 	hits := rules.Scan(files)
+	res := s.primary(pkg, files, rep, hits)
+	res.Reviewed, res.Data, res.Unread = coverage(files)
+	if s.Decider != nil && !AllowRulesOnly() && (s.Config.Mode == "local" || s.Config.Mode == "static" || s.Config.Mode == "hybrid") {
+		var advisory decision.Result
+		switch {
+		case rules.Floor(hits, StrictFloor()) == "MALICIOUS":
+			advisory = decision.NewResult(s.Config, "skipped")
+		case res.Unread > 0 || len(files["PKGBUILD"]) >= scan.MaxFileBytes:
+			advisory = decision.NewResult(s.Config, "incomplete")
+		default:
+			advisory = decision.Analyze(ctx, s.Config, s.Decider, files, hits)
+		}
+		res.Decision = &advisory
+	}
+	return res
+}
+
+func (s Scanner) primary(pkg string, files scan.Files, rep string, hits []rules.Hit) scan.Result {
 
 	// Forced rules-only mode (AURSCAN_RULES_ONLY=1): skip the model entirely.
 	if AllowRulesOnly() {
 		return rulesOnlyVerdict(pkg, hits, "static rules only (AURSCAN_RULES_ONLY)")
+	}
+
+	// Static and local modes must bypass backend discovery, even with a configured chain.
+	if s.Config.Mode == "local" || s.Config.Mode == "static" {
+		r := rulesOnlyVerdict(pkg, hits, "static rules only ("+s.Config.Mode+" decision mode)")
+		if RequireLLM() {
+			return requireLLMVerdict(r)
+		}
+		return r
 	}
 
 	sig := scan.Signals{StaticFindings: formatHits(hits), Reputation: rep}
@@ -185,19 +223,29 @@ func sanitizeURL(u string) string {
 // to checks (rules.FloorChecks) and the whole thing is re-derived by the same
 // deriveVerdict that handles the model's answers.
 //
-// The result is that scan.MergeStaticChecks, not this function, decides the
-// verdict — and it can only ever raise it, because deriveVerdict is monotone in
-// the set of triggered checks.
+// Keep operational diagnostics separate from the evidence for the verdict.
 func applyFloor(res scan.Result, hits []rules.Hit) scan.Result {
-	// A failed scan is already fail-closed; leave its diagnostics intact.
 	if res.Failed {
+		if len(hits) > 0 {
+			diagnostic := res.V.Summary
+			res.V = rulesOnlyVerdict(res.Pkg, hits, "model review failed").V
+			if res.V.Verdict == "OK" {
+				res.V.Verdict = "SUSPICIOUS"
+				res.V.Confidence = 0
+			}
+			res.V.Summary = diagnostic
+		}
 		return res
 	}
 	static := staticChecks(hits, StrictFloor())
 	if len(static) == 0 {
 		return res
 	}
+	summary := res.V.Summary
 	res.V = scan.MergeStaticChecks(res.V, static)
+	if res.FallbackNote != "" && res.V.Summary != summary {
+		res.V.Summary += " " + res.FallbackNote
+	}
 	return res
 }
 

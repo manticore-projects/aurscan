@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/manticore-projects/aurscan/internal/pipeline"
 	"github.com/manticore-projects/aurscan/internal/scan"
 	"github.com/manticore-projects/aurscan/internal/ui"
 )
@@ -18,7 +19,7 @@ func TestScanArgsPKGBUILDFileIsItsDirectory(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "PKGBUILD"), []byte("pkgname=mypkg\ninstall=mypkg.install\npackage(){ :; }\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "mypkg.install"), []byte("post_install() { :; }\n"), 0o644)
 
-	res := scanArgs([]string{filepath.Join(dir, "PKGBUILD")})
+	res := scanArgs(t.Context(), []string{filepath.Join(dir, "PKGBUILD")}, pipeline.Scanner{})
 	if len(res) != 1 || res[0].Pkg != "mypkg" || res[0].NotFound {
 		t.Fatalf("results = %+v", res)
 	}
@@ -43,5 +44,12 @@ func TestNotFoundNeverPasses(t *testing.T) {
 	}
 	if m := ui.VerdictMeta(miss); m != "not scanned" {
 		t.Fatalf("meta = %q", m)
+	}
+}
+
+func TestOnlyTriggeredIDs(t *testing.T) {
+	got := checkIDs([]scan.Check{{ID: "inactive"}, {ID: "yes", Triggered: true}, {ID: "yes", Triggered: true}})
+	if len(got) != 1 || got[0] != "yes" {
+		t.Fatal(got)
 	}
 }

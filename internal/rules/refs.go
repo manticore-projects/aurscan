@@ -151,15 +151,9 @@ func firstValue(re *regexp.Regexp, text string) string {
 	return unquote(m[1])
 }
 
-// checkReferences resolves every file the package points at by name and reports
-// the ones the scanner did not receive. It runs once per package (not per
-// file), because the whole point is the relationship BETWEEN files.
-func checkReferences(files map[string]string, add func(code, name string, sev Severity, file, snippet string)) {
-	pkgbuild, hasPKGBUILD := files["PKGBUILD"]
-	srcinfo := files[".SRCINFO"]
-	if !hasPKGBUILD && srcinfo == "" {
-		return
-	}
+type installRef struct{ raw, where string }
+
+func packageReferences(pkgbuild, srcinfo string) (map[string]string, []installRef) {
 	vars := varMap(pkgbuild)
 	if _, ok := vars["pkgname"]; !ok {
 		if b := firstValue(regexp.MustCompile(`(?m)^[ \t]*pkgbase[ \t]*=[ \t]*(\S+)`), srcinfo); b != "" {
@@ -173,15 +167,41 @@ func checkReferences(files map[string]string, add func(code, name string, sev Se
 	}
 
 	// --- install= scriptlets -------------------------------------------------
-	seen := map[string]bool{}
-	type ref struct{ raw, where string }
-	var installRefs []ref
+
+	var installRefs []installRef
 	for _, m := range installAssign.FindAllStringSubmatch(pkgbuild, -1) {
-		installRefs = append(installRefs, ref{unquote(m[1]), "PKGBUILD"})
+		installRefs = append(installRefs, installRef{unquote(m[1]), "PKGBUILD"})
 	}
 	for _, m := range srcinfoInstall.FindAllStringSubmatch(srcinfo, -1) {
-		installRefs = append(installRefs, ref{unquote(m[1]), ".SRCINFO"})
+		installRefs = append(installRefs, installRef{unquote(m[1]), ".SRCINFO"})
 	}
+	return vars, installRefs
+}
+
+// InstallScripts resolves the declared scriptlet names using the same limited
+// substitutions as the static reference checks. It never evaluates shell.
+func InstallScripts(files map[string]string) map[string]bool {
+	vars, refs := packageReferences(files["PKGBUILD"], files[".SRCINFO"])
+	names := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if name := substVars(ref.raw, vars); name != "" {
+			names[name] = true
+		}
+	}
+	return names
+}
+
+// checkReferences resolves every file the package points at by name and reports
+// the ones the scanner did not receive. It runs once per package (not per
+// file), because the whole point is the relationship BETWEEN files.
+func checkReferences(files map[string]string, add func(code, name string, sev Severity, file, snippet string)) {
+	pkgbuild, hasPKGBUILD := files["PKGBUILD"]
+	srcinfo := files[".SRCINFO"]
+	if !hasPKGBUILD && srcinfo == "" {
+		return
+	}
+	vars, installRefs := packageReferences(pkgbuild, srcinfo)
+	seen := map[string]bool{}
 	for _, r := range installRefs {
 		if r.raw == "" || seen[r.raw] {
 			continue

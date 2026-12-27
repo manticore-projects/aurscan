@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Manual scans support decision advisories over System One, OpenAI Chat
+  Completions and Responses, Ollama, Anthropic, Gemini and trusted executables.
+  The provider label, protocol, model and destination are independent. Users
+  of the earlier Ollaya experiment must now set them explicitly.
+- Named profiles, offline validation, network and authentication controls,
+  request budgets and versioned advisory JSON. Build hooks are unchanged.
+- A separate `aurscan-eval` command and 200 labeled synthetic examples.
+
+### Fixed
+- Static findings survive conflicting model answers and backend errors.
+  JSON `check_ids` now includes triggered checks only. Fallback diagnostics
+  and package descriptions survive a static merge. The verdict cache version
+  changed, so older results will be scanned again.
+
 ### Changed
 - The signed pacman repository is published as the last job of a tag build,
   after the release exists and `SHA256SUMS` is signed. It used to need a

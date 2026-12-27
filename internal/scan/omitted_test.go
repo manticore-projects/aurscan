@@ -22,7 +22,7 @@ func TestCollectDirRecordsOmittedFiles(t *testing.T) {
 	}
 	write("PKGBUILD", 100)
 	write("small.patch", 100)
-	write("huge.patch", maxFileBytes+1)
+	write("huge.patch", MaxFileBytes+1)
 
 	files, err := CollectDir(dir)
 	if err != nil {
@@ -43,7 +43,7 @@ func TestCollectDirRecordsOmittedFiles(t *testing.T) {
 func TestCollectDirRejectsOmittedPKGBUILD(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "PKGBUILD"),
-		[]byte(strings.Repeat("x", maxFileBytes+1)), 0o644); err != nil {
+		[]byte(strings.Repeat("x", MaxFileBytes+1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := CollectDir(dir); err == nil {

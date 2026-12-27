@@ -137,7 +137,7 @@ func printVerdict(r scan.Result) {
 	if r.V.Synopsis != "" {
 		fmt.Printf("  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
 	}
-	if r.V.Summary != "" && showDerivedSummary(r.V) {
+	if r.V.Summary != "" && (r.Fallback || showDerivedSummary(r.V)) {
 		fmt.Printf("  %s\n", WrapLine(r.V.Summary, w-len(IndentBody), IndentBody))
 	}
 	printFindings(os.Stdout, r.V.Findings, w, true)
@@ -206,10 +206,17 @@ func summarize(results []scan.Result) string {
 	worst := "OK"
 	var session scan.Usage
 	calls := 0
+	advisories := map[string]int{}
 	w := TerminalWidth()
 	fmt.Println()
 	for _, r := range results {
 		printVerdict(r)
+		if d := r.Decision; d != nil {
+			advisories[d.Status]++
+			if len(d.Answers) > 0 || advisories[d.Status] == 1 {
+				printAdvisory(os.Stdout, *d, w)
+			}
+		}
 		if r.Usage.In > 0 || r.Usage.Out > 0 || r.Usage.HaveCost {
 			fmt.Println(Dim(IndentBody + WrapLine("↳ "+r.Usage.String(), w-len(IndentUsage), IndentUsage)))
 			session.Add(r.Usage)
@@ -220,6 +227,9 @@ func summarize(results []scan.Result) string {
 		}
 	}
 
+	if summary := advisorySummary(advisories); summary != "" {
+		fmt.Println(Dim(WrapLine(summary, w, "")))
+	}
 	fmt.Println()
 	if calls > 0 {
 		fmt.Println(Dim(WrapLine(
@@ -281,7 +291,7 @@ func GateViaChoice(results []scan.Result, in io.Reader, out io.Writer, strict, a
 		if r.V.Synopsis != "" {
 			fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
 		}
-		if r.V.Summary != "" && showDerivedSummary(r.V) {
+		if r.V.Summary != "" && (r.Fallback || showDerivedSummary(r.V)) {
 			fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Summary, w-len(IndentBody), IndentBody))
 		}
 		printFindings(out, r.V.Findings, w, false)
@@ -337,7 +347,7 @@ func SelectChoice(r scan.Result, in io.Reader, out io.Writer) Decision {
 	if r.V.Synopsis != "" {
 		fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Synopsis, w-len(IndentBody), IndentBody))
 	}
-	if r.V.Summary != "" && showDerivedSummary(r.V) {
+	if r.V.Summary != "" && (r.Fallback || showDerivedSummary(r.V)) {
 		fmt.Fprintf(out, "  %s\n", WrapLine(r.V.Summary, w-len(IndentBody), IndentBody))
 	}
 	printFindings(out, r.V.Findings, w, false)
@@ -374,6 +384,12 @@ func Gate(results []scan.Result, strict bool) bool {
 
 	w := TerminalWidth()
 	if autoPass(results, strict) {
+		for _, r := range results {
+			if r.Decision != nil {
+				fmt.Println("Primary scan passed. Review advisory evidence separately.")
+				return true
+			}
+		}
 		fmt.Println(Green("All scanned packages look clean.") +
 			Dim("  (heuristic scan — not a guarantee)"))
 		return true

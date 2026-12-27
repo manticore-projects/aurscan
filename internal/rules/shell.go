@@ -440,6 +440,19 @@ func resolveWord(w *syntax.Word) (text string, dyn bool) {
 	return b.String(), dyn
 }
 
+// LiteralWord returns the unquoted text of a static shell word. A word that
+// needs runtime expansion cannot reliably identify a command or subcommand.
+func LiteralWord(w *syntax.Word) string {
+	if text := w.Lit(); text != "" {
+		return text
+	}
+	text, dynamic := resolveWord(w)
+	if dynamic {
+		return ""
+	}
+	return text
+}
+
 func firstWord(w *syntax.Word) string { s, _ := resolveWord(w); return s }
 
 // dquoteUnescape processes the backslash escapes that are special inside double

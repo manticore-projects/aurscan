@@ -76,3 +76,29 @@ func TestEverySiblingPairIsDeclared(t *testing.T) {
 		t.Error("the instructions must tell the model the pairs are mutually exclusive")
 	}
 }
+
+func TestStaticEvidenceSurvivesConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		rule, model, want string
+		trigger           bool
+	}{
+		{"unrelated_pkg_manager_exec", "pkg_manager_build_deps", "MALICIOUS", true},
+		{"exfiltration", "telemetry", "MALICIOUS", true},
+		{"credential_access", "credential_access", "MALICIOUS", false},
+		{"incomplete_scan", "note", "SUSPICIOUS", true},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			rule := Check{ID: tc.rule, Triggered: true, Static: true, File: "PKGBUILD", Evidence: "a.tar.gz"}
+			model := rule
+			model.Static = false
+			model.ID = tc.model
+			model.Triggered = tc.trigger
+			v := VerdictFromChecks([]Check{model})
+			v.Synopsis = "original"
+			got := MergeStaticChecks(v, []Check{rule})
+			if got.Verdict != tc.want || got.Synopsis != v.Synopsis {
+				t.Fatalf("got %s, synopsis %q", got.Verdict, got.Synopsis)
+			}
+		})
+	}
+}

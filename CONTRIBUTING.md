@@ -84,6 +84,34 @@ Prompt instructions are advice. If a property must hold, enforce it in Go —
 that is why `resolveHedges`, `confineIncompleteScan` and `collapsePerPackage`
 exist alongside prompt text saying the same thing.
 
+## Changing decision advisories
+
+Keep provider responses separate from verdict policy. Add a positive example,
+a close negative and an incomplete input for each change to evidence selection.
+Version the question catalog and evidence format together. Update the
+[decision corpus](testdata/decision/README.md) without moving a package family
+between calibration and evaluation splits. Keep live inference opt-in.
+
+When adding a protocol, document its capabilities in the [decision guide](docs/decisions.md).
+Add offline round trips and failure fixtures for malformed or incomplete
+replies, model identity, unsupported settings and credential handling.
+Never infer a provider from a URL or silently fall back to another format.
+Keep credentials, raw responses and package contents out of diagnostics.
+
+```bash
+go test -mod=vendor ./internal/decision ./internal/pipeline ./cmd/aurscan ./cmd/aurscan-eval
+for target in FuzzCandidates FuzzDecisionResponse FuzzDecisionEndpoint FuzzDecisionProfile FuzzGenerativeResponse FuzzCommandResponse
+do
+  go test -mod=vendor -run '^$' -fuzz "^$target$" -fuzztime=60s ./internal/decision || break
+done
+go test -run '^$' -bench=. -benchmem -count=10 ./internal/decision ./internal/pipeline
+```
+
+The benchmarks isolate Go work using a fake provider. The evaluation command
+measures inference separately. Record model tag, revision, hardware,
+abstentions and provider errors with any comparison. Synthetic examples alone
+cannot justify promoting a question to an installation gate.
+
 ## Fuzzing
 
 The rule engine consumes attacker-chosen bytes by definition. `go test ./...`
