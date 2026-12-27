@@ -64,21 +64,32 @@ aurscan is a scanner, so the interesting failures are not the usual ones.
 - Anything requiring the attacker to already control the machine running the
   scan.
 
-## Local decision advisories
+## Decision advisories
 
-Decision mode is off by default. Enable it only with a trusted local service.
-The client accepts literal loopback IP addresses, bypasses proxy settings,
-refuses redirects and sends no API credentials. This restricts where the
-client connects. It cannot authenticate the process listening on a local
-HTTP port or control what that process logs or forwards.
+Advisories are off by default. Only configure endpoints and executables you
+trust. Local mode restricts decision requests to loopback. Any local service
+can log data or forward it elsewhere. Plain HTTP gives no assurance about
+which process is listening. Static and hybrid modes can send evidence to
+private or public HTTPS endpoints when explicitly configured. The client
+checks all addresses returned at dial time, connects to an allowed numeric
+address, verifies TLS against the original hostname, ignores proxy settings
+and refuses redirects. Keep keys out of URLs, command arguments and profiles.
+Use `key_env` to name a dedicated environment variable. Protect the config
+directory, executable path, CA files and client keys from other writers.
+
+An `exec` adapter runs as **your user**. It has a private working directory,
+a minimal environment, no shell arguments and bounded output. It is **not
+sandboxed**. It can read files, use the network and run other programs.
+Never point it at a file supplied by a package. Its own network and secret
+handling are outside the HTTP client's restrictions.
 
 Package metadata, source URLs and selected commands are untrusted and can
-contain secrets or misleading instructions. They reach the local service and
-snippets appear in `--json`. Review that output before sharing it. The
+contain secrets or misleading instructions. They reach the selected provider
+and snippets appear in `--json`. Review that output before sharing it. The
 advisory client does not dump request bodies or provider replies in debug
 mode. In hybrid mode the primary backend retains its own network, logging
 and cache behavior. Switching to `--decision=off` restores normal backend
-discovery. Use `--rules-only` to prevent all model calls.
+discovery. Use `--rules-only` to prevent model calls during scans.
 
 A decision answer has no authority to clear a finding, approve a package,
 satisfy a required LLM review or supply commands to run. No advisory is

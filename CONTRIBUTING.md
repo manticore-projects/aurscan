@@ -92,15 +92,23 @@ Version the question catalog and evidence format together. Update the
 [decision corpus](testdata/decision/README.md) without moving a package family
 between calibration and evaluation splits. Keep live inference opt-in.
 
+When adding a protocol, document its capabilities in the [decision guide](docs/decisions.md).
+Add offline round trips and failure fixtures for malformed or incomplete
+replies, model identity, unsupported settings and credential handling.
+Never infer a provider from a URL or silently fall back to another format.
+Keep credentials, raw responses and package contents out of diagnostics.
+
 ```bash
 go test -mod=vendor ./internal/decision ./internal/pipeline ./cmd/aurscan ./cmd/aurscan-eval
-go test -run '^$' -fuzz '^FuzzCandidates$' -fuzztime=60s ./internal/decision
-go test -run '^$' -fuzz '^FuzzDecisionResponse$' -fuzztime=60s ./internal/decision
+for target in FuzzCandidates FuzzDecisionResponse FuzzDecisionEndpoint FuzzDecisionProfile FuzzGenerativeResponse FuzzCommandResponse
+do
+  go test -mod=vendor -run '^$' -fuzz "^$target$" -fuzztime=60s ./internal/decision || break
+done
 go test -run '^$' -bench=. -benchmem -count=10 ./internal/decision ./internal/pipeline
 ```
 
 The benchmarks isolate Go work using a fake provider. The evaluation command
-measures local inference separately. Record model tag, revision, hardware,
+measures inference separately. Record model tag, revision, hardware,
 abstentions and provider errors with any comparison. Synthetic examples alone
 cannot justify promoting a question to an installation gate.
 
