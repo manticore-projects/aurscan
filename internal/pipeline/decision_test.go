@@ -2,8 +2,12 @@ package pipeline
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +32,52 @@ func testScanner(mode string, provider decision.Decider) Scanner {
 }
 
 const demoBuild = "pkgname=demo\nbuild(){ npm ci; }"
+
+func TestAmbiguousProviderResponseLeavesPrimaryIntact(t *testing.T) {
+	stubBackend(t, "broken.sh")
+	files := scan.Files{"PKGBUILD": demoBuild}
+	for _, tc := range []struct {
+		protocol, path, body string
+	}{
+		{"gemini", "/models/{model}:generateContent", `{
+			"modelVersion":"demo","candidates":[{"finishReason":"STOP","content":{"parts":[
+				{"functionCall":{"name":"unused"},"text":"{\"dependency_relationship\":\"unrelated\"}"}
+			]}}]}`},
+		{"openai-responses", "/responses", `{
+			"model":"demo","status":"completed","output":[
+				{"type":"reasoning","status":"in_progress"},
+				{"type":"message","content":[{"type":"output_text","text":"{\"dependency_relationship\":\"unrelated\"}"}]}
+			]}`},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			s := Scanner{Config: decision.Config{
+				Mode: "local", Provider: "fixture", Model: "demo", Protocol: tc.protocol,
+				URL: srv.URL + tc.path, Timeout: 3 * time.Second,
+			}}
+			base := s.Run("demo", files, "")
+			client, err := decision.NewClient(s.Config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Decider = client
+			got := s.Run("demo", files, "")
+			if calls.Load() != 1 || got.Decision == nil || got.Decision.Status != "invalid_response" || len(got.Decision.Answers) != 0 {
+				t.Fatalf("%d requests, advisory %+v", calls.Load(), got.Decision)
+			}
+			got.Decision = nil
+			if !reflect.DeepEqual(got, base) {
+				t.Fatalf("primary changed: %+v vs %+v", got, base)
+			}
+		})
+	}
+}
 
 func TestLocalOnlyUsesRulesAndDecision(t *testing.T) {
 	stubBackend(t, "broken.sh")
