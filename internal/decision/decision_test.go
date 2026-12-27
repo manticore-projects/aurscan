@@ -20,3 +20,14 @@ func TestClassify(t *testing.T) {
 		}
 	}
 }
+
+func TestCategoricalAdvisory(t *testing.T) {
+	a := Answer{Type: "choice", Choice: "upstream", ConfidenceKind: "unavailable"}
+	if !a.Conclusive() || a.Confidence != nil {
+		t.Fatal(a)
+	}
+	a.Choice = "unclear"
+	if a.Conclusive() {
+		t.Fatal("unclear classification accepted")
+	}
+}

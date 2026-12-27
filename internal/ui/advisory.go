@@ -15,7 +15,14 @@ func printAdvisory(out io.Writer, d decision.Result, w int) {
 	line := func(text string) {
 		fmt.Fprintln(out, IndentBody+WrapLine(text, w-len(IndentBody), IndentBody))
 	}
-	label := fmt.Sprintf("Advisory (%s, %s, %s)", d.Provider, d.Model, d.Mode)
+	model := d.Model
+	if model == "" {
+		model = "server-selected"
+	}
+	if d.RequestedModel != "" && d.RequestedModel != model {
+		model = d.RequestedModel + " → " + model
+	}
+	label := fmt.Sprintf("Advisory (%s, %s, %s, %s)", d.Provider, d.Protocol, model, d.Mode)
 	if len(d.Answers) == 0 {
 		line(label + " — " + strings.ReplaceAll(d.Status, "_", " "))
 		return
@@ -27,8 +34,15 @@ func printAdvisory(out io.Writer, d decision.Result, w int) {
 			subject = "Dependency relationship"
 		}
 		result := "inconclusive"
-		if a.Conclusive() && a.Type == "choice" {
-			result = fmt.Sprintf("%s (%.0f%% model confidence)", strings.ReplaceAll(a.Choice, "_", " "), 100**a.Confidence)
+		if !a.Inconclusive && a.Type == "choice" {
+			result = strings.ReplaceAll(a.Choice, "_", " ")
+			if a.Confidence != nil {
+				kind := "model confidence"
+				if a.ConfidenceKind == "self_reported" {
+					kind = "self-reported confidence"
+				}
+				result += fmt.Sprintf(" (%.0f%% %s)", 100**a.Confidence, kind)
+			}
 		}
 		var refs []string
 		for _, e := range a.Evidence {

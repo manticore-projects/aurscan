@@ -25,6 +25,13 @@ func TestAdvisory(t *testing.T) {
 	if !autoPass(results, true) || WorstExit(results) != 0 {
 		t.Fatal("advisory affected gate")
 	}
+	d.Answers[0].Confidence = nil
+	out.Reset()
+	printAdvisory(&out, d, 120)
+	if strings.Contains(out.String(), "%") || !strings.Contains(out.String(), "unrelated") {
+		t.Fatal(out.String())
+	}
+	d.Answers[0].Inconclusive = true
 	d.Status = "inconclusive"
 	d.Answers[0].Confidence = new(.54)
 	out.Reset()

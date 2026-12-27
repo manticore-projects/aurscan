@@ -12,6 +12,12 @@ const (
 )
 
 var (
+	ErrUnauthorized    = errors.New("unauthorized")
+	ErrForbidden       = errors.New("forbidden")
+	ErrRateLimited     = errors.New("rate limited")
+	ErrModelNotFound   = errors.New("model not found")
+	ErrUnsupported     = errors.New("unsupported")
+	ErrBudget          = errors.New("budget exhausted")
 	ErrUnavailable     = errors.New("decision provider unavailable")
 	ErrTimeout         = errors.New("decision deadline exceeded")
 	ErrInvalidResponse = errors.New("invalid decision response")
@@ -19,8 +25,14 @@ var (
 )
 
 type Config struct {
-	Mode, Provider, Model, URL string
-	Timeout                    time.Duration
+	Mode, Provider, Protocol, Model, URL         string
+	Profile, ModelSelection, ModelPolicy, Format string
+	Network, Auth, KeyEnv, AuthHeader            string
+	CAFile, CertFile, KeyFile, Command           string
+	MaxRequests                                  int
+	TotalTimeout                                 time.Duration
+	MinConfidence, MinProbability                *float64
+	Timeout                                      time.Duration
 }
 
 type Request struct {
@@ -47,11 +59,12 @@ type Usage struct {
 }
 
 type Answer struct {
-	Type          string             `json:"type"`
-	Choice        string             `json:"choice,omitempty"`
-	Confidence    *float64           `json:"confidence,omitempty"`
-	Noul          *float64           `json:"noul,omitempty"`
-	Probabilities map[string]float64 `json:"probabilities,omitempty"`
+	ConfidenceKind string             `json:"confidence_kind,omitempty"`
+	Type           string             `json:"type"`
+	Choice         string             `json:"choice,omitempty"`
+	Confidence     *float64           `json:"confidence,omitempty"`
+	Noul           *float64           `json:"noul,omitempty"`
+	Probabilities  map[string]float64 `json:"probabilities,omitempty"`
 }
 
 type Candidate struct {
@@ -75,6 +88,10 @@ type Finding struct {
 }
 
 type Result struct {
+	SchemaVersion   int       `json:"schema_version"`
+	Protocol        string    `json:"protocol"`
+	RequestedModel  string    `json:"requested_model,omitempty"`
+	ResolvedModel   string    `json:"resolved_model,omitempty"`
 	Provider        string    `json:"provider"`
 	Model           string    `json:"model"`
 	Mode            string    `json:"mode"`
@@ -87,9 +104,26 @@ type Result struct {
 
 // Conclusive applies presentation thresholds. It does not measure package safety.
 func (a Answer) Conclusive() bool {
+	return a.accepted(Config{})
+}
+
+func (a Answer) accepted(cfg Config) bool {
 	switch a.Type {
 	case "choice":
-		return a.Choice != "unclear" && a.Confidence != nil && *a.Confidence >= 0.8 && a.Probabilities[a.Choice] > 0.5
+		if a.Choice == "" || a.Choice == "unclear" {
+			return false
+		}
+		if a.ConfidenceKind == "unavailable" || a.ConfidenceKind == "self_reported" {
+			return true
+		}
+		conf, prob := 0.8, 0.5
+		if cfg.MinConfidence != nil {
+			conf = *cfg.MinConfidence
+		}
+		if cfg.MinProbability != nil {
+			prob = *cfg.MinProbability
+		}
+		return a.Confidence != nil && *a.Confidence >= conf && (a.Probabilities == nil || a.Probabilities[a.Choice] > prob)
 	case "noul":
 		return a.Noul != nil && (*a.Noul <= 0.2 || *a.Noul >= 0.8)
 	}

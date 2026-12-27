@@ -13,7 +13,7 @@ type Decider interface {
 }
 
 func NewResult(cfg Config, status string) Result {
-	return Result{Provider: cfg.Provider, Model: cfg.Model, Mode: cfg.Mode, Advisory: true, QuestionVersion: QuestionVersion, Status: status}
+	return Result{SchemaVersion: 2, Protocol: cfg.Protocol, RequestedModel: cfg.Model, Provider: cfg.Provider, Model: cfg.Model, Mode: cfg.Mode, Advisory: true, QuestionVersion: QuestionVersion, Status: status}
 }
 
 func Analyze(ctx context.Context, cfg Config, d Decider, files map[string]string, hits []rules.Hit) Result {
@@ -38,6 +38,18 @@ func Analyze(ctx context.Context, cfg Config, d Decider, files map[string]string
 	resp, err := d.Decide(ctx, Request{Model: cfg.Model, State: state, Questions: questions})
 	if err != nil {
 		switch {
+		case errors.Is(err, ErrBudget):
+			result.Status = "budget_exhausted"
+		case errors.Is(err, ErrUnauthorized):
+			result.Status = "unauthorized"
+		case errors.Is(err, ErrForbidden):
+			result.Status = "forbidden"
+		case errors.Is(err, ErrRateLimited):
+			result.Status = "rate_limited"
+		case errors.Is(err, ErrModelNotFound):
+			result.Status = "model_not_found"
+		case errors.Is(err, ErrUnsupported):
+			result.Status = "unsupported"
 		case errors.Is(err, ErrIncomplete):
 			result.Status = "incomplete"
 		case errors.Is(err, ErrTimeout), errors.Is(err, context.DeadlineExceeded):
@@ -49,11 +61,15 @@ func Analyze(ctx context.Context, cfg Config, d Decider, files map[string]string
 		}
 		return result
 	}
+	result.ResolvedModel = resp.Model
+	if resp.Model != "" {
+		result.Model = resp.Model
+	}
 	result.Usage = resp.Usage
 	result.Status = "completed"
 	for _, c := range candidates {
 		a := resp.Answers[c.ID]
-		inconclusive := !a.Conclusive()
+		inconclusive := !a.accepted(cfg)
 		if inconclusive {
 			result.Status = "inconclusive"
 		}
