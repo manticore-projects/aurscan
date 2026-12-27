@@ -3,6 +3,8 @@ package ui
 import (
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -50,4 +52,19 @@ func printAdvisory(out io.Writer, d decision.Result, w int) {
 		}
 		line(subject + " — " + result + " · " + strings.Join(refs, ", "))
 	}
+}
+
+func advisorySummary(counts map[string]int) string {
+	var total int
+	for _, n := range counts {
+		total += n
+	}
+	if total < 2 {
+		return ""
+	}
+	parts := make([]string, 0, len(counts))
+	for _, status := range slices.Sorted(maps.Keys(counts)) {
+		parts = append(parts, fmt.Sprintf("%d %s", counts[status], strings.ReplaceAll(status, "_", " ")))
+	}
+	return "Advisories — " + strings.Join(parts, ", ")
 }

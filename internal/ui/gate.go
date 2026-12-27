@@ -206,16 +206,15 @@ func summarize(results []scan.Result) string {
 	worst := "OK"
 	var session scan.Usage
 	calls := 0
-	reported := map[string]bool{}
+	advisories := map[string]int{}
 	w := TerminalWidth()
 	fmt.Println()
 	for _, r := range results {
 		printVerdict(r)
-		if d := r.Decision; d != nil && !reported[d.Status] {
-			printAdvisory(os.Stdout, *d, w)
-			switch d.Status {
-			case "timeout", "unavailable", "invalid_response":
-				reported[d.Status] = true
+		if d := r.Decision; d != nil {
+			advisories[d.Status]++
+			if len(d.Answers) > 0 || advisories[d.Status] == 1 {
+				printAdvisory(os.Stdout, *d, w)
 			}
 		}
 		if r.Usage.In > 0 || r.Usage.Out > 0 || r.Usage.HaveCost {
@@ -228,6 +227,9 @@ func summarize(results []scan.Result) string {
 		}
 	}
 
+	if summary := advisorySummary(advisories); summary != "" {
+		fmt.Println(Dim(WrapLine(summary, w, "")))
+	}
 	fmt.Println()
 	if calls > 0 {
 		fmt.Println(Dim(WrapLine(

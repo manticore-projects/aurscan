@@ -40,3 +40,13 @@ func TestAdvisory(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestAdvisorySummary(t *testing.T) {
+	if got := advisorySummary(map[string]int{"unauthorized": 1}); got != "" {
+		t.Fatal(got)
+	}
+	got := advisorySummary(map[string]int{"completed": 1, "budget_exhausted": 3, "rate_limited": 4})
+	if got != "Advisories — 3 budget exhausted, 1 completed, 4 rate limited" {
+		t.Fatal(got)
+	}
+}
