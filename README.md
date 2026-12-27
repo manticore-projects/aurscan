@@ -417,7 +417,7 @@ Buffered keystrokes are flushed right before the prompt, so mashing <kbd>Enter</
 
 ### Experimental decision advisories
 
-For manual scans, a separate model can review where sources come from and whether package manager commands install the project's dependencies. A third-party patch can be legitimate. An upstream download can still be dangerous. **Advisories never change the primary verdict, score, checklist, prompt or exit code.** In [local evaluation](testdata/decision/README.md), one model abstained on 156 of 160 held-out examples.
+For manual scans, a separate model can review where sources come from and whether package manager commands install the project's dependencies. A third-party patch can be legitimate. An upstream download can still be dangerous. **Advisories never change the primary verdict, score, checklist, prompt or exit code.** In the [synthetic evaluation](testdata/decision/README.md), `d1:3b` abstained on 157 of 160 held-out examples. The most decisive model, `decider:4b`, made seven mistakes in 62 conclusive answers.
 
 | Mode | Primary scanner | Advisory |
 |---|---|---|

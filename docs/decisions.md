@@ -18,6 +18,11 @@ Give each service a descriptive `provider` label. Select the `protocol` by the A
 
 The generative protocols request a non-streaming JSON object mapping each question ID to one permitted label. The client rejects extra or missing labels, ambiguous completions, malformed output and incomplete responses. A service must support the selected operation and report its model ID. Some gateways only implement a subset of these APIs. Only `openai-chat` permits an explicit switch from structured schema to JSON object mode.
 
+- Gemini must return exactly one classification text part. Separate thinking text and metadata are allowed. Function calls, tool results, code and media invalidate the entire response, even inside a thinking part.
+- OpenAI Responses must report a completed response with one assistant message. Each message or reasoning item may omit its status. If present, it must be `completed`. An explicit `incomplete` status produces an incomplete advisory. Other item statuses, including `in_progress`, produce `invalid_response`.
+
+In either case, a rejected response supplies no answers. Aurscan keeps the primary verdict and does not retry or switch providers.
+
 ## Settings
 
 Use `--decision-KEY=VALUE`, replacing underscores with hyphens. For example, `--decision-max-requests=10` corresponds to `AURSCAN_DECISION_MAX_REQUESTS=10` and profile key `max_requests=10`. Select the mode with `--decision=MODE`. The evaluator accepts the same settings as `-key value` without the decision prefix.
