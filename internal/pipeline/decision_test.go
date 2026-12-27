@@ -157,3 +157,21 @@ func TestHybridMissingRequiredBackend(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestDecisionNeverChangesHooksOrStaticFloor(t *testing.T) {
+	stubBackend(t, "checks_ok.sh")
+	t.Setenv("AURSCAN_DECISION_MODE", "hybrid")
+	t.Setenv("AURSCAN_DECISION_PROVIDER", "invalid")
+	files := wormFiles(t)
+	hook := Run("worm", files, "")
+	if hook.Decision != nil || hook.V.Verdict != "MALICIOUS" {
+		t.Fatal(hook)
+	}
+	for _, mode := range []string{"local", "hybrid"} {
+		p := &fakeProvider{}
+		r := testScanner(mode, p).Run("worm", files, "")
+		if r.V.Verdict != "MALICIOUS" || p.calls != 0 {
+			t.Fatal(r)
+		}
+	}
+}
