@@ -295,7 +295,36 @@ func TestGeminiTextParts(t *testing.T) {
 	}
 }
 
+func TestResponsesItemCompletion(t *testing.T) {
+	const message = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":LABELS}]}`
+	for _, tc := range []struct {
+		items string
+		want  error
+	}{
+		{message, nil},
+		{`{"type":"reasoning"},` + message, nil},
+		{`{"type":"reasoning","status":"completed"},` + message, nil},
+		{`{"type":"reasoning","status":"incomplete"},` + message, ErrIncomplete},
+		{`{"type":"reasoning","status":"in_progress"},` + message, ErrInvalidResponse},
+		{message + `,{"type":"reasoning","status":"failed"}`, ErrInvalidResponse},
+		{`{"type":"reasoning","status":"cancelled"},` + message, ErrInvalidResponse},
+		{`{"type":"reasoning","status":"unknown"},` + message, ErrInvalidResponse},
+		{`{"type":"reasoning","status":""},` + message, ErrInvalidResponse},
+		{`{"type":"reasoning","status":null},` + message, ErrInvalidResponse},
+		{strings.Replace(message, `"role"`, `"status":"in_progress","role"`, 1), ErrInvalidResponse},
+		{`{"type":"function_call","status":"completed"},` + message, ErrInvalidResponse},
+		{message + "," + message, ErrInvalidResponse},
+	} {
+		raw := fillGeneration(`{"model":"resolved","status":"completed","output":[`+tc.items+`]}`, labels)
+		got, err := decodeGenerative(Config{Protocol: "openai-responses"}, generationRequest(), []byte(raw))
+		if err != tc.want || err != nil && len(got.Answers) != 0 || err == nil && got.Answers["src"].Choice != "upstream" {
+			t.Errorf("output %s: %v, %d answers, want %v", tc.items, err, len(got.Answers), tc.want)
+		}
+	}
+}
+
 func FuzzGenerativeResponse(f *testing.F) {
+	f.Add("openai-responses", fillGeneration(strings.Replace(generationFixtures["openai-responses"], `"reasoning"`, `"reasoning","status":"in_progress"`, 1), labels))
 	f.Add("gemini", fillGeneration(strings.Replace(generationFixtures["gemini"], `"text":LABELS`, `"text":LABELS,"functionCall":{"name":"unused"}`, 1), labels))
 	for protocol, fixture := range generationFixtures {
 		f.Add(protocol, fillGeneration(fixture, labels))

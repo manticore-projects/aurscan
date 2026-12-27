@@ -89,10 +89,10 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 			Status            string           `json:"status"`
 			IncompleteDetails *json.RawMessage `json:"incomplete_details"`
 			Output            []struct {
-				Type    string      `json:"type"`
-				Role    string      `json:"role"`
-				Status  string      `json:"status"`
-				Content []textBlock `json:"content"`
+				Type    string          `json:"type"`
+				Role    string          `json:"role"`
+				Status  json.RawMessage `json:"status"`
+				Content []textBlock     `json:"content"`
 			} `json:"output"`
 			Usage wireUsage `json:"usage"`
 		}
@@ -107,13 +107,25 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 		}
 		var text string
 		for _, item := range reply.Output {
-			if item.Status == "incomplete" {
-				return generation{}, ErrIncomplete
+			// A completed envelope must not hide an unfinished reasoning item.
+			// An omitted status is allowed, an explicit null or empty one is not.
+			if item.Status != nil {
+				var status string
+				if json.Unmarshal(item.Status, &status) != nil {
+					return generation{}, ErrInvalidResponse
+				}
+				switch status {
+				case "completed":
+				case "incomplete":
+					return generation{}, ErrIncomplete
+				default:
+					return generation{}, ErrInvalidResponse
+				}
 			}
 			if item.Type == "reasoning" {
 				continue
 			}
-			if item.Type != "message" || item.Role != "" && item.Role != "assistant" || item.Status != "" && item.Status != "completed" ||
+			if item.Type != "message" || item.Role != "" && item.Role != "assistant" ||
 				len(item.Content) != 1 || item.Content[0].Type != "output_text" || item.Content[0].Text == "" || text != "" {
 				return generation{}, ErrInvalidResponse
 			}
