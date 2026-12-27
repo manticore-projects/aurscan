@@ -21,6 +21,7 @@ func TestAnalysisStates(t *testing.T) {
 		confidence float64
 		status     string
 	}{
+		{ErrBudget, 0, "budget_exhausted"}, {ErrUnauthorized, 0, "unauthorized"}, {ErrForbidden, 0, "forbidden"}, {ErrUnsupported, 0, "unsupported"}, {ErrRateLimited, 0, "rate_limited"}, {ErrModelNotFound, 0, "model_not_found"},
 		{nil, .9, "completed"}, {nil, .5, "inconclusive"}, {ErrTimeout, 0, "timeout"}, {ErrIncomplete, 0, "incomplete"}, {ErrInvalidResponse, 0, "invalid_response"}, {errors.New("private"), 0, "unavailable"},
 	} {
 		t.Run(tc.status, func(t *testing.T) {

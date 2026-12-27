@@ -6,10 +6,7 @@ import (
 	"time"
 )
 
-const (
-	DefaultURL      = "http://127.0.0.1:11435/v1/systemone"
-	QuestionVersion = "v1"
-)
+const QuestionVersion = "v1"
 
 var (
 	ErrUnauthorized    = errors.New("unauthorized")

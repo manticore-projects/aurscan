@@ -7,67 +7,131 @@ import (
 	"errors"
 	"io"
 	"math"
+	"mime"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 	"unicode/utf8"
 )
 
 const maxResponseBytes = 1 << 20
 
-// Client only talks to a local, already running System One endpoint.
+// Client shares one transport and budget across all packages in a scan.
 type Client struct {
-	cfg  Config
-	http *http.Client
+	cfg      Config
+	http     *http.Client
+	requests atomic.Int64
+	deadline time.Time
 }
 
 func NewClient(cfg Config) (*Client, error) {
-	if !localEndpoint(cfg.URL) {
-		return nil, errors.New("decision URL must use HTTP(S) with a literal loopback IP and no credentials, query or fragment")
+	if err := validate(cfg); err != nil {
+		return nil, err
 	}
-	if cfg.Timeout <= 0 || cfg.Model == "" || cfg.Provider != "ollaya" {
-		return nil, errors.New("invalid Ollaya configuration")
+	if err := validateAuth(cfg); err != nil {
+		return nil, err
 	}
-	// Use a dedicated transport with no environment proxy, cookies or credentials.
-	return &Client{cfg: cfg, http: &http.Client{
-		Transport:     &http.Transport{IdleConnTimeout: cfg.Timeout, MaxResponseHeaderBytes: 64 << 10},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
-}
-
-func localEndpoint(s string) bool {
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.ContainsAny(s, "?#") || strings.HasSuffix(u.Host, ":") {
-		return false
-	}
-	if port := u.Port(); port != "" {
-		if p, err := strconv.ParseUint(port, 10, 16); err != nil || p == 0 {
-			return false
+	if cfg.Protocol == "gemini" {
+		model := strings.TrimPrefix(cfg.Model, "models/")
+		if model == "" || model == "." || model == ".." || strings.ContainsAny(model, "/\\?#%") {
+			return nil, errors.New("invalid Gemini model path segment")
+		}
+		const suffix = "/{model}:generateContent"
+		if prefix, ok := strings.CutSuffix(cfg.URL, suffix); ok && !strings.ContainsAny(prefix, "{}") {
+			cfg.URL = prefix + "/" + url.PathEscape(model) + ":generateContent"
+		}
+		u, err := url.Parse(cfg.URL)
+		if err != nil || strings.ContainsAny(cfg.URL, "{}") || !strings.HasSuffix(u.Path, "/"+model+":generateContent") {
+			return nil, errors.New("Gemini URL must end in /{model}:generateContent or the matching model path")
 		}
 	}
-	ip, err := netip.ParseAddr(u.Hostname())
-	return err == nil && ip.IsLoopback() && ip.Zone() == ""
+	c := &Client{cfg: cfg}
+	var err error
+	if cfg.Protocol == "exec" {
+		err = validateCommand(cfg)
+	} else {
+		c.http, err = newTransport(cfg)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if cfg.TotalTimeout > 0 {
+		c.deadline = time.Now().Add(cfg.TotalTimeout)
+	}
+	return c, nil
 }
 
-// Decide sends a single request. Errors never include provider bodies, URLs or
-// package data, even when the transport returns a detailed error.
+// Decide never retries, discovers models or falls back to another destination.
 func (c *Client) Decide(ctx context.Context, req Request) (Response, error) {
 	if req.Model != c.cfg.Model || len(req.Questions) == 0 || req.State == nil {
 		return Response{}, ErrIncomplete
 	}
+	if ctx.Err() != nil {
+		return Response{}, transportError(ctx)
+	}
+	if !c.deadline.IsZero() {
+		if !time.Now().Before(c.deadline) {
+			return Response{}, ErrBudget
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadlineCause(ctx, c.deadline, ErrBudget)
+		defer cancel()
+	}
+	if c.cfg.MaxRequests > 0 && c.requests.Add(1) > int64(c.cfg.MaxRequests) {
+		return Response{}, ErrBudget
+	}
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
-	body, err := json.Marshal(req)
+	var result Response
+	var err error
+	if c.cfg.Protocol == "exec" {
+		result, err = runCommand(ctx, c.cfg, req)
+	} else {
+		result, err = c.post(ctx, req)
+	}
+	if ctx.Err() != nil {
+		return Response{}, transportError(ctx)
+	}
 	if err != nil {
-		return Response{}, ErrIncomplete
+		return Response{}, err
+	}
+	requested := req.Model
+	if c.cfg.Protocol == "gemini" {
+		requested = strings.TrimPrefix(requested, "models/")
+	}
+	if !validIdentity(result.Model) || c.cfg.ModelSelection != "server" && c.cfg.ModelPolicy != "alias" && result.Model != requested {
+		return Response{}, ErrInvalidResponse
+	}
+	return result, nil
+}
+
+func (c *Client) post(ctx context.Context, req Request) (Response, error) {
+	var body []byte
+	var err error
+	if c.cfg.Protocol == "systemone" {
+		body, err = json.Marshal(req)
+		if err != nil {
+			return Response{}, ErrIncomplete
+		}
+	} else {
+		body, err = encodeGenerative(c.cfg, req)
+		if err != nil {
+			return Response{}, err
+		}
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.URL, bytes.NewReader(body))
 	if err != nil {
 		return Response{}, ErrUnavailable
 	}
 	r.Header.Set("Content-Type", "application/json")
+	if c.cfg.Protocol == "anthropic" {
+		r.Header.Set("Anthropic-Version", "2023-06-01")
+	}
+	if err := setAuth(r, c.cfg); err != nil {
+		return Response{}, err
+	}
 	resp, err := c.http.Do(r)
 	if err != nil {
 		return Response{}, transportError(ctx)
@@ -81,20 +145,54 @@ func (c *Client) Decide(ctx context.Context, req Request) (Response, error) {
 		return Response{}, ErrInvalidResponse
 	}
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusUnprocessableEntity {
-			var failure struct {
+		return Response{}, statusError(resp.StatusCode, raw)
+	}
+	if typ := resp.Header.Get("Content-Type"); typ != "" {
+		media, _, err := mime.ParseMediaType(typ)
+		if err != nil || media != "application/json" && media != "text/plain" && !strings.HasSuffix(media, "+json") {
+			return Response{}, ErrInvalidResponse
+		}
+	}
+	if c.cfg.Protocol == "systemone" {
+		return decodeNative(raw, req)
+	}
+	return decodeGenerative(c.cfg, req, raw)
+}
+
+func statusError(status int, body []byte) error {
+	switch status {
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
+	case http.StatusForbidden:
+		return ErrForbidden
+	case http.StatusTooManyRequests:
+		return ErrRateLimited
+	case http.StatusNotImplemented, http.StatusUnsupportedMediaType:
+		return ErrUnsupported
+	case http.StatusNotFound, http.StatusBadRequest, http.StatusUnprocessableEntity:
+		var failure struct {
+			Code  string          `json:"code"`
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(body, &failure) == nil {
+			if failure.Code == "STATE_TRUNCATED" || failure.Code == "INPUT_TOO_LONG" {
+				return ErrIncomplete
+			}
+			var detail struct {
 				Code string `json:"code"`
 			}
-			if json.Unmarshal(raw, &failure) == nil && (failure.Code == "STATE_TRUNCATED" || failure.Code == "INPUT_TOO_LONG") {
-				return Response{}, ErrIncomplete
+			if strings.EqualFold(failure.Code, "model_not_found") || json.Unmarshal(failure.Error, &detail) == nil && strings.EqualFold(detail.Code, "model_not_found") {
+				return ErrModelNotFound
 			}
 		}
-		return Response{}, ErrUnavailable
 	}
-	return decodeResponse(raw, req)
+	return ErrUnavailable
 }
 
 func transportError(ctx context.Context) error {
+	if errors.Is(context.Cause(ctx), ErrBudget) {
+		return ErrBudget
+	}
 	switch ctx.Err() {
 	case context.Canceled:
 		return context.Canceled
@@ -143,7 +241,7 @@ func validKey(name string) bool {
 	return name != ""
 }
 
-func decodeResponse(raw []byte, req Request) (Response, error) {
+func decodeNative(raw []byte, req Request) (Response, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if first, err := d.Token(); err != nil || first != json.Delim('{') || !utf8.Valid(raw) || !validObject(d, 1) {
 		return Response{}, ErrInvalidResponse
@@ -163,13 +261,16 @@ func decodeResponse(raw []byte, req Request) (Response, error) {
 	if result.Truncated {
 		return Response{}, ErrIncomplete
 	}
-	if result.Model != req.Model || len(result.Answers) != len(req.Questions) || result.Usage.InputTokens < 0 || result.Usage.OutputTokens < 0 {
+	if result.Model == "" || len(result.Answers) != len(req.Questions) || result.Usage.InputTokens < 0 || result.Usage.OutputTokens < 0 {
 		return Response{}, ErrInvalidResponse
 	}
 	for id, q := range req.Questions {
-		if !validAnswer(q, result.Answers[id]) {
+		a := result.Answers[id]
+		if a.ConfidenceKind != "" || !validAnswer(q, a) {
 			return Response{}, ErrInvalidResponse
 		}
+		a.ConfidenceKind = "native"
+		result.Answers[id] = a
 	}
 	return result.Response, nil
 }

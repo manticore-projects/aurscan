@@ -16,9 +16,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -41,7 +43,14 @@ const usage = `usage:
   aurscan --gen-file               write pending AUR updates to ./aurscan.paclist
   aurscan --scan-file              scan packages listed in ./aurscan.paclist
   aurscan --rules-only <...>       static rules only, no LLM call (free, offline)
-  aurscan --decision=MODE <...>    advisory mode for manual scans (off, local, hybrid)
+  aurscan --decision=MODE <...>    advisory mode for manual scans (off, static, local, hybrid)
+  aurscan --decision-protocols      list decision protocols and options
+  aurscan --decision-check          validate decision settings offline
+  --decision-profile=NAME           read decisions/NAME.conf
+  --decision-provider=NAME          identify the provider for reporting
+  --decision-protocol=PROTOCOL      select the wire format
+  --decision-url=URL                full HTTP endpoint for this request
+  --decision-model=ID               request an explicit model
   aurscan --score <file|dir|->     print 0-100 trust score; exit=score, 255=fail
   aurscan --json <file|dir|->      print the full result as JSON on stdout
   aurscan --edit-hook <files...>   gate mode (yay/paru invoke this as their editor)
@@ -216,14 +225,37 @@ func main() {
 		fmt.Println(usage)
 		return
 	}
+	ctx := context.Background()
+	var stop context.CancelFunc
+	if scanner.Decider != nil {
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+		defer stop()
+		// Restore default interrupt handling after the first cancellation.
+		context.AfterFunc(ctx, stop)
+	}
 	var results []scan.Result
 	switch args[0] {
+	case "--decision-protocols":
+		fmt.Println("Choose a provider label, protocol and model. Set the full HTTP URL or executable path.")
+		for _, protocol := range decision.Protocols() {
+			fmt.Printf("  %-18s %s\n", protocol.Name, protocol.Description)
+		}
+		fmt.Println("Options")
+		for _, k := range decision.OptionNames() {
+			if k != "mode" {
+				fmt.Println("  --decision-" + strings.ReplaceAll(k, "_", "-") + "=VALUE")
+			}
+		}
+		return
+	case "--decision-check":
+		fmt.Printf("Decision settings valid (%s, %s, %s). No inference performed.\n", scanner.Config.Provider, scanner.Config.Protocol, scanner.Config.Mode)
+		return
 	case "--score":
 		os.Exit(scoreMode(args[1:], scanner))
 	case "--json":
-		os.Exit(jsonMode(args[1:], scanner))
+		os.Exit(jsonMode(ctx, args[1:], scanner))
 	case "--update-check":
-		results = updateCheck(scanner)
+		results = updateCheck(ctx, scanner)
 	case "--gen-file":
 		if len(args) != 1 {
 			fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--gen-file does not accept arguments")
@@ -250,9 +282,16 @@ func main() {
 			fmt.Println(ui.Green("No pending AUR updates in ") + paclistFile + ".")
 			return
 		}
-		results = aur.ScanRecursive(names, ui.Progress, scanner)
+		results = aur.ScanRecursive(ctx, names, ui.Progress, scanner)
 	default:
-		results = scanArgs(args, scanner)
+		results = scanArgs(ctx, args, scanner)
+	}
+	if stop != nil {
+		interrupted := ctx.Err() != nil
+		stop()
+		if interrupted {
+			os.Exit(130)
+		}
 	}
 	if len(results) == 0 {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"nothing scanned")
@@ -273,7 +312,7 @@ func main() {
 	os.Exit(maxInt(1, ui.WorstExit(results)))
 }
 
-func updateCheck(scanner pipeline.Scanner) []scan.Result {
+func updateCheck(ctx context.Context, scanner pipeline.Scanner) []scan.Result {
 	out, err := runAllowExit1("yay", "-Qua")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"yay/paru -Qua failed: "+err.Error())
@@ -289,7 +328,7 @@ func updateCheck(scanner pipeline.Scanner) []scan.Result {
 		fmt.Println(ui.Green("No pending AUR updates."))
 		os.Exit(0)
 	}
-	return aur.ScanRecursive(pending, ui.Progress, scanner)
+	return aur.ScanRecursive(ctx, pending, ui.Progress, scanner)
 }
 
 func allNotFound(results []scan.Result) bool {
@@ -301,10 +340,13 @@ func allNotFound(results []scan.Result) bool {
 	return len(results) > 0
 }
 
-func scanArgs(args []string, scanner pipeline.Scanner) []scan.Result {
+func scanArgs(ctx context.Context, args []string, scanner pipeline.Scanner) []scan.Result {
 	var results []scan.Result
 	var names []string
 	for _, a := range args {
+		if ctx.Err() != nil {
+			break
+		}
 		fi, statErr := os.Stat(a)
 		if statErr == nil && fi.Mode().IsRegular() {
 			// An existing file is a path, never an AUR name (#68). A file named
@@ -322,7 +364,7 @@ func scanArgs(args []string, scanner pipeline.Scanner) []scan.Result {
 					continue
 				}
 				ui.Progress(name, len(files))
-				results = append(results, scanner.Run(name, files, ""))
+				results = append(results, scanner.RunContext(ctx, name, files, ""))
 				continue
 			}
 		}
@@ -338,13 +380,13 @@ func scanArgs(args []string, scanner pipeline.Scanner) []scan.Result {
 				continue
 			}
 			ui.Progress(name, len(files))
-			results = append(results, scanner.Run(name, files, ""))
+			results = append(results, scanner.RunContext(ctx, name, files, ""))
 		} else {
 			names = append(names, a)
 		}
 	}
 	if len(names) > 0 {
-		results = append(results, aur.ScanRecursive(names, ui.Progress, scanner)...)
+		results = append(results, aur.ScanRecursive(ctx, names, ui.Progress, scanner)...)
 	}
 	return results
 }
@@ -430,7 +472,7 @@ func collectOne(target string) (string, scan.Files, error) {
 // credential_access and exfiltration have no benign form; unpinned_upstream_-
 // installer and privilege_persistence do. Filtering a sweep on ids lets a
 // report say what a package DOES rather than what a scanner called it.
-func jsonMode(rest []string, scanner pipeline.Scanner) int {
+func jsonMode(ctx context.Context, rest []string, scanner pipeline.Scanner) int {
 	if len(rest) != 1 {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"--json takes exactly one target (a PKGBUILD file, a dir, or - for stdin)")
 		return 255
@@ -440,8 +482,11 @@ func jsonMode(rest []string, scanner pipeline.Scanner) int {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+err.Error())
 		return 255
 	}
-	res := scanner.Run(name, files, "")
+	res := scanner.RunContext(ctx, name, files, "")
 
+	if ctx.Err() != nil {
+		return 130
+	}
 	out := struct {
 		Decision   *decision.Result `json:"decision,omitempty"`
 		Package    string           `json:"package"`

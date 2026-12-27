@@ -1,4 +1,4 @@
-// Command aurscan-eval compares local decision models on labeled examples.
+// Command aurscan-eval compares decision models on labeled examples.
 // It bypasses verdict gating so fatal fixtures exercise the model too.
 package main
 
@@ -8,11 +8,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/manticore-projects/aurscan/internal/config"
 	"github.com/manticore-projects/aurscan/internal/decision"
 	"github.com/manticore-projects/aurscan/internal/rules"
 )
@@ -86,19 +91,25 @@ func validateCases(cases []example) error {
 }
 
 type observation struct {
-	ID            string             `json:"id"`
-	Split         string             `json:"split"`
-	Question      string             `json:"question"`
-	Expected      string             `json:"expected"`
-	Status        string             `json:"status"`
-	Choice        string             `json:"choice,omitempty"`
-	Confidence    *float64           `json:"confidence,omitempty"`
-	Probabilities map[string]float64 `json:"probabilities,omitempty"`
-	Millis        int64              `json:"elapsed_ms"`
-	Usage         decision.Usage     `json:"usage"`
+	RequestedModel string             `json:"requested_model"`
+	ResolvedModel  string             `json:"resolved_model,omitempty"`
+	ConfidenceKind string             `json:"confidence_kind,omitempty"`
+	ID             string             `json:"id"`
+	Split          string             `json:"split"`
+	Question       string             `json:"question"`
+	Expected       string             `json:"expected"`
+	Status         string             `json:"status"`
+	Choice         string             `json:"choice,omitempty"`
+	Confidence     *float64           `json:"confidence,omitempty"`
+	Probabilities  map[string]float64 `json:"probabilities,omitempty"`
+	Millis         int64              `json:"elapsed_ms"`
+	Usage          decision.Usage     `json:"usage"`
 }
 
 type report struct {
+	Protocol        string             `json:"protocol"`
+	RequestedModel  string             `json:"requested_model"`
+	ResolvedModels  []string           `json:"resolved_models"`
 	Provider        string             `json:"provider"`
 	Model           string             `json:"model"`
 	Revision        string             `json:"revision,omitempty"`
@@ -108,7 +119,65 @@ type report struct {
 	Cases           []observation      `json:"cases"`
 }
 
+type options struct {
+	provider map[string]string
+	revision string
+	dir      string
+	limit    int
+}
+
+func parseFlags(fs *flag.FlagSet, args []string) (options, error) {
+	values := make(map[string]string)
+	var duplicate string
+	register := func(key, usage string) {
+		name := strings.ReplaceAll(key, "_", "-")
+		fs.Func(name, usage, func(value string) error {
+			if _, exists := values[key]; exists {
+				// Returning an error here would make flag echo the value.
+				duplicate = name
+			}
+			values[key] = value
+			return nil
+		})
+	}
+	for _, key := range decision.OptionNames() {
+		register(key, "override AURSCAN_DECISION_"+strings.ToUpper(key))
+	}
+	register("revision", "optional model digest for the report")
+	register("corpus", "directory containing "+corpusFile+" (default testdata/decision)")
+	register("limit", "first N cases only (0 for all)")
+	if err := fs.Parse(args); err != nil {
+		return options{}, err
+	}
+	if duplicate != "" {
+		return options{}, fmt.Errorf("duplicate flag -%s", duplicate)
+	}
+	if values["mode"] == "off" {
+		return options{}, fmt.Errorf("evaluation requires an active decision mode")
+	}
+	if fs.NArg() != 0 {
+		return options{}, fmt.Errorf("unexpected positional argument")
+	}
+	opts := options{revision: values["revision"], dir: "testdata/decision"}
+	if dir, ok := values["corpus"]; ok {
+		opts.dir = dir
+	}
+	if n, ok := values["limit"]; ok {
+		limit, err := strconv.Atoi(n)
+		if err != nil || limit < 0 {
+			return options{}, fmt.Errorf("-limit requires a nonnegative integer")
+		}
+		opts.limit = limit
+	}
+	delete(values, "revision")
+	delete(values, "corpus")
+	delete(values, "limit")
+	opts.provider = values
+	return opts, nil
+}
+
 func main() {
+	config.LoadEnvFile()
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -116,46 +185,76 @@ func main() {
 }
 
 func run() error {
-	provider := flag.String("provider", "ollaya", "local decision provider")
-	model := flag.String("model", "d1:3b", "installed model ID, including tag")
-	revision := flag.String("revision", "", "optional local model digest for the report")
-	dir := flag.String("corpus", "testdata/decision", "directory containing "+corpusFile)
-	limit := flag.Int("limit", 0, "first N cases only (0 for all)")
-	flag.Parse()
-	if *provider != "ollaya" || *model == "" || *limit < 0 || flag.NArg() != 0 {
-		return fmt.Errorf("expected -provider ollaya, a model ID, and a nonnegative limit")
-	}
-	cases, err := loadCorpus(*dir)
+	opts, err := parseFlags(flag.CommandLine, os.Args[1:])
 	if err != nil {
 		return err
 	}
-	if *limit > 0 && *limit < len(cases) {
-		cases = cases[:*limit]
+	cfg, err := decision.Resolve(opts.provider, true, false)
+	if err != nil {
+		return err
 	}
-	cfg := decision.Config{Mode: "local", Provider: *provider, Model: *model, URL: decision.DefaultURL, Timeout: 15 * time.Second}
+	cases, err := loadCorpus(opts.dir)
+	if err != nil {
+		return err
+	}
+	if opts.limit > 0 && opts.limit < len(cases) {
+		cases = cases[:opts.limit]
+	}
 	client, err := decision.NewClient(cfg)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	out := report{Provider: cfg.Provider, Model: cfg.Model, Revision: *revision, Corpus: corpusFile, QuestionVersion: decision.QuestionVersion, Summary: make(map[string]metrics)}
+	out, err := evaluate(ctx, cfg, client, cases)
+	if err != nil {
+		return err
+	}
+	out.Revision = opts.revision
+	return json.NewEncoder(os.Stdout).Encode(out)
+}
+
+func evaluate(ctx context.Context, cfg decision.Config, client decision.Decider, cases []example) (report, error) {
+	out := report{
+		Provider: cfg.Provider, Protocol: cfg.Protocol, Model: cfg.Model, RequestedModel: cfg.Model,
+		Corpus: corpusFile, QuestionVersion: decision.QuestionVersion, Summary: make(map[string]metrics),
+	}
+	resolved := make(map[string]bool)
 	groups := make(map[string][]observation)
 	for _, c := range cases {
 		if err := ctx.Err(); err != nil {
-			return err
+			return report{}, err
 		}
 		hits := rules.Scan(c.Files)
 		start := time.Now()
 		result := decision.Analyze(ctx, cfg, client, c.Files, hits)
-		o := observation{ID: c.ID, Split: c.Split, Question: c.Question, Expected: c.Expected, Status: result.Status, Millis: time.Since(start).Milliseconds(), Usage: result.Usage}
-		for _, a := range result.Answers {
-			if a.ID == c.Question {
-				o.Choice, o.Confidence, o.Probabilities = a.Choice, a.Confidence, a.Probabilities
-			}
+		if err := ctx.Err(); err != nil {
+			return report{}, err
 		}
-		if o.Choice == "" && (o.Status == "completed" || o.Status == "inconclusive") {
+		o := observation{
+			ID: c.ID, Split: c.Split, Question: c.Question, Expected: c.Expected,
+			Status: result.Status, Millis: time.Since(start).Milliseconds(), Usage: result.Usage,
+			RequestedModel: result.RequestedModel, ResolvedModel: result.ResolvedModel,
+		}
+		if result.ResolvedModel != "" {
+			resolved[result.ResolvedModel] = true
+		}
+		// Only the labeled question contributes to the metrics. A different
+		// question may have caused the whole package to be inconclusive.
+		if result.Status == "completed" || result.Status == "inconclusive" {
 			o.Status = "missing_answer"
+			for _, a := range result.Answers {
+				if a.ID != c.Question || a.Choice == "" {
+					continue
+				}
+				o.Choice, o.Confidence, o.Probabilities = a.Choice, a.Confidence, a.Probabilities
+				o.ConfidenceKind = a.ConfidenceKind
+				o.Status = "completed"
+				if a.Inconclusive {
+					o.Status = "inconclusive"
+				}
+				break
+			}
 		}
 		out.Cases = append(out.Cases, o)
 		key := c.Split + "/" + c.Question
@@ -164,5 +263,7 @@ func run() error {
 	for k, rows := range groups {
 		out.Summary[k] = summarize(rows)
 	}
-	return json.NewEncoder(os.Stdout).Encode(out)
+	out.ResolvedModels = slices.AppendSeq([]string{}, maps.Keys(resolved))
+	slices.Sort(out.ResolvedModels)
+	return out, nil
 }

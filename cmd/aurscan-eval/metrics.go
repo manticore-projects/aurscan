@@ -21,6 +21,7 @@ type metrics struct {
 	P50            int64    `json:"p50_ms"`
 	P95            int64    `json:"p95_ms"`
 	InputTokens    int      `json:"input_tokens"`
+	OutputTokens   int      `json:"output_tokens"`
 }
 
 // An undefined metric (e.g. precision with no alerts) is JSON null, never 0%.
@@ -35,7 +36,7 @@ func positive(label string) bool { return label == "third_party" || label == "un
 
 // Measure delivered advisories end to end. Errors and abstentions still count
 // in the recall denominator. Unclear ground truth is excluded from binary rates.
-// Multiclass scores use every valid distribution, even on abstained examples.
+// Multiclass scores use every native distribution, even on abstained examples.
 func summarize(rows []observation) metrics {
 	m := metrics{Total: len(rows)}
 	if len(rows) == 0 {
@@ -48,6 +49,7 @@ func summarize(rows []observation) metrics {
 	for _, o := range rows {
 		times = append(times, o.Millis)
 		m.InputTokens += o.Usage.InputTokens
+		m.OutputTokens += o.Usage.OutputTokens
 		switch o.Status {
 		case "completed":
 			m.Accepted++
@@ -70,7 +72,7 @@ func summarize(rows []observation) metrics {
 				}
 			}
 		}
-		if len(o.Probabilities) == 0 {
+		if o.ConfidenceKind != "native" || len(o.Probabilities) == 0 {
 			continue
 		}
 		scored++

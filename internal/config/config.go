@@ -34,13 +34,25 @@ func Dir() string {
 // with '#' and blank lines are ignored. Call this once at program startup,
 // before reading any other configuration.
 func LoadEnvFile() {
+	for k, v := range EnvFile() {
+		// Decision profiles sit between the environment and this file. The
+		// resolver needs to distinguish those two sources.
+		if !strings.HasPrefix(k, "AURSCAN_DECISION_") && os.Getenv(k) == "" {
+			os.Setenv(k, v)
+		}
+	}
+}
+
+// EnvFile returns literal settings without changing the environment.
+func EnvFile() map[string]string {
+	values := make(map[string]string)
 	d := Dir()
 	if d == "" {
-		return
+		return nil
 	}
 	b, err := os.ReadFile(filepath.Join(d, "env"))
 	if err != nil {
-		return
+		return nil
 	}
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
@@ -52,11 +64,12 @@ func LoadEnvFile() {
 			continue
 		}
 		k = strings.TrimSpace(k)
-		if k == "" || os.Getenv(k) != "" {
+		if k == "" || values[k] != "" {
 			continue
 		}
-		os.Setenv(k, strings.TrimSpace(v))
+		values[k] = strings.TrimSpace(v)
 	}
+	return values
 }
 
 // ExtraInstructions loads the user's additional auditor guidance, if any.

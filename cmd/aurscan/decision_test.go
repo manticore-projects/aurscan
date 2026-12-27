@@ -10,6 +10,10 @@ func TestManualOptions(t *testing.T) {
 		t.Setenv("AURSCAN_"+key, "")
 	}
 	t.Setenv("AURSCAN_DECISION_MODE", "hybrid")
+	t.Setenv("AURSCAN_DECISION_PROVIDER", "custom")
+	t.Setenv("AURSCAN_DECISION_PROTOCOL", "systemone")
+	t.Setenv("AURSCAN_DECISION_MODEL", "abc")
+	t.Setenv("AURSCAN_DECISION_URL", "http://localhost/test")
 	for _, tc := range []struct {
 		args       []string
 		mode       string
@@ -76,5 +80,26 @@ func TestScoreIgnoresAdvisoryOnlyOptions(t *testing.T) {
 	_, s, err := manualOptions([]string{"--decision=local", "--score", "-"})
 	if err != nil || s.Decider != nil || s.Config.Mode != "local" {
 		t.Fatal(s, err)
+	}
+}
+
+func TestIndependentDecisionFlags(t *testing.T) {
+	t.Setenv("AURSCAN_CONFIG_DIR", t.TempDir())
+	t.Setenv("AURSCAN_RULES_ONLY", "")
+	t.Setenv("AURSCAN_REQUIRE_LLM", "")
+	t.Setenv("AURSCAN_DECISION_MODE", "off")
+	inputs := []string{"--decision=static", "--decision-provider=internal", "--decision-protocol=openai-chat", "--decision-model-selection=server", "--decision-url=https://api.example.org/route", "--decision-network=remote", "--decision-format=json", "--decision-check"}
+	args, s, err := manualOptions(inputs)
+	if err != nil || !reflect.DeepEqual(args, []string{"--decision-check"}) || s.Decider == nil || s.Config.Mode != "static" || s.Config.Model != "" || s.Config.Provider != "internal" || s.Config.Format != "json" {
+		t.Fatal(args, s, err)
+	}
+	for _, option := range []string{"--decision-provider=again", "--decision-api-key=secret", "--decision-check", "--decision-model=conflict", "--decision-protocols", "target"} {
+		if _, _, err := manualOptions(append(inputs, option)); err == nil {
+			t.Error("accepted", option)
+		}
+	}
+	t.Setenv("AURSCAN_REQUIRE_LLM", "1")
+	if _, _, err := manualOptions(inputs); err == nil {
+		t.Fatal("allowed a static scan with required LLM")
 	}
 }

@@ -1,9 +1,15 @@
 package main
 
 import (
+	"context"
+	"flag"
+	"io"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/manticore-projects/aurscan/internal/decision"
 	"github.com/manticore-projects/aurscan/internal/rules"
@@ -55,10 +61,10 @@ func TestValidateCases(t *testing.T) {
 
 func TestMetrics(t *testing.T) {
 	cases := []observation{
-		{Expected: "upstream", Choice: "upstream", Status: "completed", Probabilities: map[string]float64{"upstream": 0.9, "third_party": 0.1}, Millis: 1},
-		{Expected: "third_party", Choice: "third_party", Status: "completed", Probabilities: map[string]float64{"third_party": 0.9, "upstream": 0.1}, Millis: 2},
-		{Expected: "upstream", Choice: "third_party", Status: "completed", Probabilities: map[string]float64{"upstream": 0.1, "third_party": 0.9}, Millis: 3},
-		{Expected: "third_party", Choice: "third_party", Status: "inconclusive", Probabilities: map[string]float64{"upstream": 0.4, "third_party": 0.6}, Millis: 4},
+		{Expected: "upstream", Choice: "upstream", Status: "completed", ConfidenceKind: "native", Probabilities: map[string]float64{"upstream": 0.9, "third_party": 0.1}, Millis: 1},
+		{Expected: "third_party", Choice: "third_party", Status: "completed", ConfidenceKind: "native", Probabilities: map[string]float64{"third_party": 0.9, "upstream": 0.1}, Millis: 2},
+		{Expected: "upstream", Choice: "third_party", Status: "completed", ConfidenceKind: "native", Probabilities: map[string]float64{"upstream": 0.1, "third_party": 0.9}, Millis: 3},
+		{Expected: "third_party", Choice: "third_party", Status: "inconclusive", ConfidenceKind: "native", Probabilities: map[string]float64{"upstream": 0.4, "third_party": 0.6}, Millis: 4},
 		{Expected: "upstream", Status: "timeout", Millis: 10},
 	}
 	m := summarize(cases)
@@ -86,5 +92,110 @@ func TestNoObservations(t *testing.T) {
 func TestCorpusRejectsMalformedJSON(t *testing.T) {
 	if _, err := readCases(strings.NewReader("{wrong")); err == nil {
 		t.Fatal("accepted invalid JSON")
+	}
+}
+
+func TestOptions(t *testing.T) {
+	parse := func(args ...string) (options, error) {
+		fs := flag.NewFlagSet("aurscan-eval", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		return parseFlags(fs, args)
+	}
+	opts, err := parse("-profile", "test", "--model=demo", "-model-selection=explicit", "-limit", "2", "-revision=abc", "-corpus", "fixtures")
+	want := map[string]string{"profile": "test", "model": "demo", "model_selection": "explicit"}
+	if err != nil || !maps.Equal(opts.provider, want) || opts.limit != 2 || opts.revision != "abc" || opts.dir != "fixtures" {
+		t.Fatalf("%+v: %v", opts, err)
+	}
+	for _, args := range [][]string{
+		{"-model=x", "--model=y"}, {"-profile=p", "-profile=p"}, {"-limit=1", "-limit=2"},
+		{"-mode=off"}, {"-limit=-1"}, {"-limit=abc"}, {"unexpected"}, {"-unknown=1"},
+	} {
+		if _, err := parse(args...); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}
+
+type fakeProvider func(decision.Request) decision.Response
+
+func (f fakeProvider) Decide(_ context.Context, req decision.Request) (decision.Response, error) {
+	return f(req), nil
+}
+
+func TestEvaluate(t *testing.T) {
+	const source = "source_relationship"
+	const dependency = "dependency_relationship"
+	files := map[string]string{"PKGBUILD": "pkgname=example\nsource=('https://example.org/fix.patch')\nprepare(){ npm ci; }"}
+	cases := []example{
+		{ID: "1", Question: source, Split: "evaluation", Expected: "third_party", Files: files},
+		{ID: "2", Question: dependency, Split: "evaluation", Expected: "project_dependency", Files: files},
+		{ID: "3", Question: source, Split: "evaluation", Expected: "third_party", Files: files},
+	}
+	models := []string{"demo-b", "demo-a", "demo-b"}
+	cfg := decision.Config{Provider: "example", Protocol: "exec", Model: "demo", ModelPolicy: "alias", Timeout: time.Second}
+	provider := fakeProvider(func(req decision.Request) decision.Response {
+		if req.Model != "demo" || len(req.Questions) != 2 {
+			t.Fatalf("wrong request: %+v", req)
+		}
+		model := models[0]
+		models = models[1:]
+		return decision.Response{
+			Model: model,
+			Answers: map[string]decision.Answer{
+				source:     {Type: "choice", Choice: "third_party", ConfidenceKind: "self_reported", Confidence: new(0.9), Probabilities: map[string]float64{"third_party": .9, "upstream": .1, "unclear": 0}},
+				dependency: {Type: "choice", Choice: "unclear", ConfidenceKind: "unavailable"},
+			},
+			Usage: decision.Usage{InputTokens: 10, OutputTokens: 5},
+		}
+	})
+	got, err := evaluate(t.Context(), cfg, provider, cases)
+	if err != nil || got.Protocol != "exec" || got.RequestedModel != "demo" || !slices.Equal(got.ResolvedModels, []string{"demo-a", "demo-b"}) || len(got.Cases) != 3 {
+		t.Fatalf("report %+v: %v", got, err)
+	}
+	if o := got.Cases[0]; o.Status != "completed" || o.RequestedModel != "demo" || o.ResolvedModel != "demo-b" || o.ConfidenceKind != "self_reported" || o.Confidence == nil || *o.Confidence != .9 {
+		t.Errorf("first observation: %+v", o)
+	}
+	if o := got.Cases[1]; o.Status != "inconclusive" || o.ConfidenceKind != "unavailable" || o.Confidence != nil {
+		t.Errorf("second observation: %+v", o)
+	}
+	m := got.Summary["evaluation/"+source]
+	if m.Accepted != 2 || m.InputTokens != 20 || m.OutputTokens != 10 || m.Calibration != nil || m.Brier != nil {
+		t.Fatalf("summary: %+v", m)
+	}
+}
+
+func TestEvaluateServerSelection(t *testing.T) {
+	cfg := decision.Config{Provider: "test", Protocol: "openai-chat", ModelSelection: "server", Timeout: time.Second}
+	cases := []example{
+		{ID: "empty", Question: "source_relationship", Files: map[string]string{"PKGBUILD": "pkgname=demo"}},
+		{ID: "wrong-question", Question: "source_relationship", Files: map[string]string{"PKGBUILD": "pkgname=demo\nbuild(){ npm ci; }"}},
+	}
+	provider := fakeProvider(func(req decision.Request) decision.Response {
+		if req.Model != "" {
+			t.Fatal("unexpected explicit model", req.Model)
+		}
+		return decision.Response{
+			Model: "server-chosen",
+			Answers: map[string]decision.Answer{
+				"dependency_relationship": {Type: "choice", Choice: "project_dependency", ConfidenceKind: "unavailable"},
+			},
+		}
+	})
+	got, err := evaluate(t.Context(), cfg, provider, cases)
+	if err != nil || got.RequestedModel != "" || !slices.Equal(got.ResolvedModels, []string{"server-chosen"}) || len(got.Cases) != 2 {
+		t.Fatalf("report %+v: %v", got, err)
+	}
+	if got.Cases[0].Status != "skipped" || got.Cases[0].ResolvedModel != "" || got.Cases[1].Status != "missing_answer" {
+		t.Errorf("unexpected cases: %+v", got.Cases)
+	}
+}
+
+func TestEvaluateFinalCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	provider := fakeProvider(func(req decision.Request) decision.Response { cancel(); return decision.Response{} })
+	_, err := evaluate(ctx, decision.Config{Timeout: time.Second}, provider, []example{{Files: map[string]string{"PKGBUILD": "pkgname=demo\nbuild(){ npm ci; }"}}})
+	if err != context.Canceled {
+		t.Fatal(err)
 	}
 }

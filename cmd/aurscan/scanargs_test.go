@@ -19,7 +19,7 @@ func TestScanArgsPKGBUILDFileIsItsDirectory(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "PKGBUILD"), []byte("pkgname=mypkg\ninstall=mypkg.install\npackage(){ :; }\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "mypkg.install"), []byte("post_install() { :; }\n"), 0o644)
 
-	res := scanArgs([]string{filepath.Join(dir, "PKGBUILD")}, pipeline.Scanner{})
+	res := scanArgs(t.Context(), []string{filepath.Join(dir, "PKGBUILD")}, pipeline.Scanner{})
 	if len(res) != 1 || res[0].Pkg != "mypkg" || res[0].NotFound {
 		t.Fatalf("results = %+v", res)
 	}

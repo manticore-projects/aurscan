@@ -31,13 +31,23 @@ func TestDecisionCLI(t *testing.T) {
 	run := func(args ...string) (string, int) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestDecisionCLI$", "--"}, args...)...)
-		cmd.Env = []string{"AURSCAN_TEST_CLI=1", "AURSCAN_DECISION_URL=" + srv.URL, "AURSCAN_CONFIG_DIR=" + t.TempDir(), "AURSCAN_BACKEND=../../testdata/backends/broken.sh", "AURSCAN_NO_CACHE=1", "PATH=" + os.Getenv("PATH")}
+		cmd.Env = []string{"AURSCAN_TEST_CLI=1", "AURSCAN_DECISION_PROTOCOL=systemone", "AURSCAN_DECISION_MODEL=d1:3b", "AURSCAN_DECISION_PROVIDER=arbitrary", "AURSCAN_DECISION_URL=" + srv.URL, "AURSCAN_CONFIG_DIR=" + t.TempDir(), "AURSCAN_BACKEND=../../testdata/backends/broken.sh", "AURSCAN_NO_CACHE=1", "PATH=" + os.Getenv("PATH")}
 		cmd.Stdin = strings.NewReader("pkgname=demo\nbuild(){ npm ci; }\n")
 		data, err := cmd.Output()
 		if err != nil && cmd.ProcessState == nil {
 			t.Fatal(err)
 		}
 		return string(data), cmd.ProcessState.ExitCode()
+	}
+	for _, arg := range []string{"--decision-check", "--decision-protocols"} {
+		if data, code := run(arg); code != 0 || !strings.Contains(data, "systemone") || strings.Contains(data, srv.URL) || calls.Load() != 0 {
+			t.Fatal(code, data, calls.Load())
+		}
+	}
+	for _, arg := range []string{"--decision-api-key=secret", "--decision-protocol=bad", "--decision-url=http://example.org", "--decision-provider=first"} {
+		if data, code := run("--decision=local", "--decision-provider=demo", arg, "--json", "-"); code != 255 || data != "" || calls.Load() != 0 {
+			t.Fatal(code, data, calls.Load())
+		}
 	}
 	var out struct {
 		Decision *decision.Result
@@ -50,7 +60,7 @@ func TestDecisionCLI(t *testing.T) {
 		}
 	}
 	data, code := run("--json", "-", "--decision=local")
-	if err := json.Unmarshal([]byte(data), &out); err != nil || code != 0 || out.Failed || out.Decision == nil || out.Decision.Status != "completed" || out.Decision.Usage.InputTokens != 78 || len(out.Decision.Answers) != 1 || out.Decision.Answers[0].Evidence[0].Line != 2 {
+	if err := json.Unmarshal([]byte(data), &out); err != nil || code != 0 || out.Failed || out.Decision == nil || out.Decision.SchemaVersion != 2 || out.Decision.Provider != "arbitrary" || out.Decision.Protocol != "systemone" || out.Decision.RequestedModel != "d1:3b" || out.Decision.ResolvedModel != "d1:3b" || out.Decision.Status != "completed" || out.Decision.Usage.InputTokens != 78 || len(out.Decision.Answers) != 1 || out.Decision.Answers[0].Evidence[0].Line != 2 {
 		t.Fatalf("exit %d: %s", code, data)
 	}
 	score, code := run("--decision=local", "--score", "-")

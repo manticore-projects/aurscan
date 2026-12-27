@@ -167,7 +167,7 @@ func TestDecisionNeverChangesHooksOrStaticFloor(t *testing.T) {
 	if hook.Decision != nil || hook.V.Verdict != "MALICIOUS" {
 		t.Fatal(hook)
 	}
-	for _, mode := range []string{"local", "hybrid"} {
+	for _, mode := range []string{"static", "local", "hybrid"} {
 		p := &fakeProvider{}
 		r := testScanner(mode, p).Run("worm", files, "")
 		if r.V.Verdict != "MALICIOUS" || p.calls != 0 {
