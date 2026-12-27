@@ -68,7 +68,7 @@ func TestMetrics(t *testing.T) {
 		{Expected: "upstream", Status: "timeout", Millis: 10},
 	}
 	m := summarize(cases)
-	if m.Total != 5 || m.Accepted != 3 || m.Abstained != 1 || m.Errors != 1 || m.P50 != 3 || m.P95 != 10 {
+	if m.Total != 5 || m.Accepted != 3 || m.Abstained != 1 || m.Errors != 1 || m.P50 == nil || *m.P50 != 3 || m.P95 == nil || *m.P95 != 10 {
 		t.Fatal(m)
 	}
 	for name, pair := range map[string][2]float64{
@@ -84,7 +84,21 @@ func TestMetrics(t *testing.T) {
 
 func TestNoObservations(t *testing.T) {
 	m := summarize([]observation{{Status: "skipped"}})
-	if m.Precision != nil || m.Calibration != nil || m.Brier != nil || m.Abstained != 1 {
+	if m.Precision != nil || m.Calibration != nil || m.Brier != nil || m.Unevaluated != 1 || m.P50 != nil || m.P95 != nil {
+		t.Fatal(m)
+	}
+}
+
+func TestProviderOutcomes(t *testing.T) {
+	m := summarize([]observation{
+		{Status: "incomplete", Reason: "evidence_incomplete"},
+		{Status: "incomplete", Reason: "provider_incomplete", Millis: 12},
+		{Status: "inconclusive", Millis: 10},
+		{Status: "budget_exhausted"},
+		{Status: "invalid_response", Reason: "model_mismatch", Millis: 11, Usage: decision.Usage{InputTokens: 43, Complete: true}},
+	})
+	if m.Abstained != 1 || m.Unevaluated != 1 || m.Errors != 3 || m.Outcomes["provider_incomplete"] != 1 ||
+		m.TimedCases != 3 || m.P50 == nil || *m.P50 != 11 || m.InputTokens != 43 || m.CompleteUsage != 1 {
 		t.Fatal(m)
 	}
 }
@@ -159,6 +173,9 @@ func TestEvaluate(t *testing.T) {
 		t.Errorf("second observation: %+v", o)
 	}
 	m := got.Summary["evaluation/"+source]
+	if got.ByModel["demo-b"]["evaluation/"+source].Accepted != 2 || got.ByModel["demo-a"]["evaluation/"+dependency].Abstained != 1 || got.ModelPolicy != "alias" {
+		t.Fatal(got.ByModel)
+	}
 	if m.Accepted != 2 || m.InputTokens != 20 || m.OutputTokens != 10 || m.Calibration != nil || m.Brier != nil {
 		t.Fatalf("summary: %+v", m)
 	}
@@ -197,5 +214,30 @@ func TestEvaluateFinalCancellation(t *testing.T) {
 	_, err := evaluate(ctx, decision.Config{Timeout: time.Second}, provider, []example{{Files: map[string]string{"PKGBUILD": "pkgname=demo\nbuild(){ npm ci; }"}}})
 	if err != context.Canceled {
 		t.Fatal(err)
+	}
+}
+
+func TestEvaluationSelection(t *testing.T) {
+	cfg := decision.Config{Protocol: "systemone", MinConfidence: new(.7), Timeout: 3 * time.Second, MaxRequests: 2}
+	cases := []example{
+		{ID: "one", Files: map[string]string{"PKGBUILD": "pkgname=one"}},
+		{ID: "two", Files: map[string]string{"PKGBUILD": "pkgname=two"}},
+	}
+	run := func(rows []example) string {
+		t.Helper()
+		got, err := evaluate(t.Context(), cfg, nil, rows)
+		if err != nil || got.MinConfidence == nil || *got.MinConfidence != .7 || got.MinProbability == nil ||
+			*got.MinProbability != .5 || got.TimeoutSeconds != 3 || got.MaxRequests != 2 || len(got.CasesSHA256) != 64 {
+			t.Fatal(got, err)
+		}
+		return got.CasesSHA256
+	}
+	full := run(cases)
+	if full != run(cases) || full == run(cases[:1]) {
+		t.Fatal("digest must identify the selected cases")
+	}
+	cases[0].Files["PKGBUILD"] = "pkgname=changed"
+	if full == run(cases) {
+		t.Fatal("digest ignored package content")
 	}
 }

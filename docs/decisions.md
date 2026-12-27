@@ -22,7 +22,9 @@ The generative protocols request a non-streaming JSON object mapping each questi
 
 Use `--decision-KEY=VALUE`, replacing underscores with hyphens. For example, `--decision-max-requests=10` corresponds to `AURSCAN_DECISION_MAX_REQUESTS=10` and profile key `max_requests=10`. Select the mode with `--decision=MODE`. The evaluator accepts the same settings as `-key value` without the decision prefix.
 
-Each setting resolves in order from the command line, existing process environment, selected profile, then the config directory's `env` file. There is no automatic profile selection. A named profile supplies settings when enabled. It cannot enable scanning on its own. Use `--decision-check` to validate settings without inference, even with scanning off. A check without an active mode validates for `static`. Include the actual scan mode to validate its restrictions.
+Each setting resolves in order from the command line, existing process environment, selected profile, then the config directory's `env` file. A profile cannot enable scanning on its own. Ordinary scans reject explicit decision options such as `--decision-profile=team` while decisions are off. Add an active mode or use `--decision-check` for offline validation. Rules-only scans still suppress advisories.
+
+The check shows the effective mode, primary backend discovery, protocol, model selection and transport without printing the URL, file paths or credentials. With decisions off it validates settings for `static` and reports that ordinary scans still have decisions off. Include the actual scan mode to validate its restrictions.
 
 | Key | Values and behavior |
 |---|---|
@@ -40,8 +42,8 @@ Each setting resolves in order from the command line, existing process environme
 | `auth` | HTTP only. `none` by default. `bearer` sends an Authorization bearer token. `header` sends the raw key in `auth_header`. |
 | `key_env` | Environment variable **name** holding the credential. Required for bearer and header auth. Optional for `exec`. No automatic key lookup. |
 | `auth_header` | Custom credential header, for example `x-api-key` or `x-goog-api-key`. Reserved headers are rejected. |
-| `ca_file` | PEM CA bundle for HTTPS. Replaces system roots for this client. |
-| `cert_file`, `key_file` | Client certificate and private key for mutual TLS. Supply both. |
+| `ca_file` | Absolute path to a PEM CA bundle for HTTPS. Replaces system roots for this client. |
+| `cert_file`, `key_file` | Absolute paths to the client certificate and private key for mutual TLS. Supply both. Each TLS file, including the CA bundle, must be a regular file up to 4 MiB. |
 | `timeout` | Positive integer seconds per package, default 15. |
 | `total_timeout` | Optional positive integer seconds from client creation, including time between calls. Limits only advisory work. |
 | `max_requests` | Optional positive integer limit shared by all packages. Failed attempts consume a slot. Skipped packages do not. |
@@ -50,6 +52,8 @@ Each setting resolves in order from the command line, existing process environme
 The config directory is `AURSCAN_CONFIG_DIR`, otherwise `$XDG_CONFIG_HOME/aurscan` or `~/.config/aurscan`. Profile names start with an ASCII letter or digit, then use letters, digits, dots, underscores or hyphens, up to 64 characters total. Profiles are regular files up to 64 KiB. Write one literal `key=value` per line, without shell quoting or expansion. Blank lines and whole-line comments starting with `#` or `;` are ignored. Duplicate, empty and unknown settings are rejected. Never place raw credentials in a profile. When changing a destination, specify any credential references again at the same or higher priority.
 
 To override an inherited model for server routing, use `--decision-model-selection=server --decision-model=`. To drop a bearer token when switching to an unauthenticated service, use `--decision-auth=none --decision-key-env=`. You can also clear inherited `auth_header`, `ca_file`, `cert_file` and `key_file` with an empty CLI value.
+
+When switching protocols, clear incompatible settings explicitly. For example, use `--decision-command=` to drop an inherited executable or `--decision-min-confidence= --decision-min-probability=` to remove native thresholds. You can also clear `url`, `network`, `auth` and `format` when switching to an executable.
 
 ## Example profiles
 
@@ -107,7 +111,9 @@ Return exactly one answer per question. Optional `usage` contains nonnegative in
 
 ## Reading results
 
-The `--json` output adds `decision` with `schema_version=2`, `advisory=true`, mode, protocol, provider, question version and status. `requested_model` identifies the request when supplied, `resolved_model` identifies a successful response and `model` shows the resolved ID when available. The primary model and `cached` fields are separate. Answers include file and line references and may contain sensitive snippets.
+The `--json` output adds `decision` with `schema_version=2`, `advisory=true`, mode, protocol, provider, question version and status. `requested_model` identifies the request when supplied. When a strict match fails, `reason=model_mismatch` preserves the reported ID in `resolved_model` and any validated usage. The `model` field retains the request ID and no answers are accepted. On success `model` shows the resolved ID. The primary model and `cached` fields are separate. Answers include file and line references and may contain sensitive snippets.
+
+For incomplete results, `reason` can distinguish `evidence_incomplete` during extraction from `provider_incomplete` during the provider call. When present, `usage.complete` indicates whether both token counters were supplied. Input counts include reported [Anthropic cache writes and reads](https://platform.claude.com/docs/en/build-with-claude/prompt-caching). Output counts include reported [Gemini thinking tokens](https://ai.google.dev/api/generate-content). Partial counts and failed requests can leave totals below billed usage.
 
 - `completed` means all selected answers were usable. `inconclusive` means at least one answer was `unclear` or below a native threshold. Check each answer's `inconclusive` field. `confidence_kind` is `native`, `self_reported` or `unavailable`. Categorical labels have no invented numeric score. No confidence value measures package safety.
 - `skipped` means no eligible question or a deterministic malicious finding. `incomplete` means missing, ambiguous or truncated evidence or output. The extractor selects package metadata and up to eight observations with a 16 KiB JSON state limit. Dynamic shell commands may be missed. A PKGBUILD reaching the 64 KiB collection limit is treated as potentially truncated.

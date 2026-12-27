@@ -101,8 +101,11 @@ func (c *Client) Decide(ctx context.Context, req Request) (Response, error) {
 	if c.cfg.Protocol == "gemini" {
 		requested = strings.TrimPrefix(requested, "models/")
 	}
-	if !validIdentity(result.Model) || c.cfg.ModelSelection != "server" && c.cfg.ModelPolicy != "alias" && result.Model != requested {
+	if !validIdentity(result.Model) {
 		return Response{}, ErrInvalidResponse
+	}
+	if c.cfg.ModelSelection != "server" && c.cfg.ModelPolicy != "alias" && result.Model != requested {
+		return Response{Model: result.Model, Usage: result.Usage}, ErrModelMismatch
 	}
 	return result, nil
 }
@@ -250,8 +253,10 @@ func decodeNative(raw []byte, req Request) (Response, error) {
 		return Response{}, ErrInvalidResponse
 	}
 	var result struct {
-		Response
-		Truncated bool `json:"state_truncated"`
+		Model     string            `json:"model"`
+		Answers   map[string]Answer `json:"answers"`
+		Usage     wireUsage         `json:"usage"`
+		Truncated bool              `json:"state_truncated"`
 	}
 	d = json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
@@ -261,7 +266,8 @@ func decodeNative(raw []byte, req Request) (Response, error) {
 	if result.Truncated {
 		return Response{}, ErrIncomplete
 	}
-	if result.Model == "" || len(result.Answers) != len(req.Questions) || result.Usage.InputTokens < 0 || result.Usage.OutputTokens < 0 {
+	usage := result.Usage.counts()
+	if result.Model == "" || len(result.Answers) != len(req.Questions) || usage.InputTokens < 0 || usage.OutputTokens < 0 {
 		return Response{}, ErrInvalidResponse
 	}
 	for id, q := range req.Questions {
@@ -272,7 +278,7 @@ func decodeNative(raw []byte, req Request) (Response, error) {
 		a.ConfidenceKind = "native"
 		result.Answers[id] = a
 	}
-	return result.Response, nil
+	return Response{Model: result.Model, Answers: result.Answers, Usage: usage}, nil
 }
 
 func validAnswer(q Question, a Answer) bool {

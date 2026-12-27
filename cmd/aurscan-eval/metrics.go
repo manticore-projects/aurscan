@@ -6,22 +6,26 @@ import (
 )
 
 type metrics struct {
-	Total          int      `json:"total"`
-	Accepted       int      `json:"accepted"`
-	Abstained      int      `json:"abstained"`
-	Errors         int      `json:"errors"`
-	AbstentionRate float64  `json:"abstention_rate"`
-	ErrorRate      float64  `json:"error_rate"`
-	Precision      *float64 `json:"precision"`
-	Recall         *float64 `json:"recall"`
-	FalsePositive  *float64 `json:"false_positive_rate"`
-	FalseNegative  *float64 `json:"false_negative_rate"`
-	Calibration    *float64 `json:"expected_calibration_error"`
-	Brier          *float64 `json:"brier_score"`
-	P50            int64    `json:"p50_ms"`
-	P95            int64    `json:"p95_ms"`
-	InputTokens    int      `json:"input_tokens"`
-	OutputTokens   int      `json:"output_tokens"`
+	Total          int            `json:"total"`
+	Accepted       int            `json:"accepted"`
+	Abstained      int            `json:"abstained"`
+	Unevaluated    int            `json:"unevaluated"`
+	Outcomes       map[string]int `json:"outcomes"`
+	Errors         int            `json:"errors"`
+	AbstentionRate float64        `json:"abstention_rate"`
+	ErrorRate      float64        `json:"error_rate"`
+	Precision      *float64       `json:"precision"`
+	Recall         *float64       `json:"recall"`
+	FalsePositive  *float64       `json:"false_positive_rate"`
+	FalseNegative  *float64       `json:"false_negative_rate"`
+	Calibration    *float64       `json:"expected_calibration_error"`
+	Brier          *float64       `json:"brier_score"`
+	TimedCases     int            `json:"timed_cases"`
+	P50            *int64         `json:"p50_ms"`
+	P95            *int64         `json:"p95_ms"`
+	CompleteUsage  int            `json:"complete_usage_cases"`
+	InputTokens    int            `json:"input_tokens"`
+	OutputTokens   int            `json:"output_tokens"`
 }
 
 // An undefined metric (e.g. precision with no alerts) is JSON null, never 0%.
@@ -38,7 +42,7 @@ func positive(label string) bool { return label == "third_party" || label == "un
 // in the recall denominator. Unclear ground truth is excluded from binary rates.
 // Multiclass scores use every native distribution, even on abstained examples.
 func summarize(rows []observation) metrics {
-	m := metrics{Total: len(rows)}
+	m := metrics{Total: len(rows), Outcomes: make(map[string]int)}
 	if len(rows) == 0 {
 		return m
 	}
@@ -47,16 +51,30 @@ func summarize(rows []observation) metrics {
 	var brier float64
 	times := make([]int64, 0, len(rows))
 	for _, o := range rows {
-		times = append(times, o.Millis)
+		outcome := o.Status
+		if o.Reason != "" {
+			outcome = o.Reason
+		}
+		m.Outcomes[outcome]++
+		if o.Usage.Complete {
+			m.CompleteUsage++
+		}
 		m.InputTokens += o.Usage.InputTokens
 		m.OutputTokens += o.Usage.OutputTokens
-		switch o.Status {
+		switch outcome {
 		case "completed":
 			m.Accepted++
-		case "inconclusive", "skipped", "incomplete":
+		case "inconclusive":
 			m.Abstained++
+		case "skipped", "evidence_incomplete":
+			m.Unevaluated++
 		default:
 			m.Errors++
+		}
+		// A budget can expire before dispatch or during a call. Exclude
+		// both so fast local rejections cannot skew provider comparisons.
+		if outcome != "skipped" && outcome != "evidence_incomplete" && outcome != "budget_exhausted" {
+			times = append(times, o.Millis)
 		}
 		if o.Expected != "unclear" {
 			alert := o.Status == "completed" && positive(o.Choice)
@@ -103,8 +121,11 @@ func summarize(rows []observation) metrics {
 		m.Calibration = new(err / float64(scored))
 		m.Brier = new(brier / float64(scored))
 	}
-	slices.Sort(times)
-	m.P50 = times[(len(times)-1)/2]
-	m.P95 = times[(95*len(times)-1)/100]
+	m.TimedCases = len(times)
+	if len(times) > 0 {
+		slices.Sort(times)
+		m.P50 = new(times[(len(times)-1)/2])
+		m.P95 = new(times[(95*len(times)-1)/100])
+	}
 	return m
 }

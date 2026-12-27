@@ -246,7 +246,7 @@ func main() {
 		}
 		return
 	case "--decision-check":
-		fmt.Printf("Decision settings valid (%s, %s, %s). No inference performed.\n", scanner.Config.Provider, scanner.Config.Protocol, scanner.Config.Mode)
+		printDecisionCheck(scanner.Config)
 		return
 	case "--score":
 		os.Exit(scoreMode(args[1:], scanner))

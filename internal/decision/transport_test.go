@@ -131,6 +131,22 @@ func TestDecisionTransportSettings(t *testing.T) {
 	}
 }
 
+func TestTLSFileLimits(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "private.pem")
+	if err := os.WriteFile(name, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(name, (4<<20)+1); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dir, name, os.DevNull} {
+		if _, err := readTLSFile(path); err == nil || strings.Contains(err.Error(), path) {
+			t.Errorf("unexpected TLS file result: %v", err)
+		}
+	}
+}
+
 func TestDecisionMutualTLS(t *testing.T) {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -179,6 +195,21 @@ func TestDecisionMutualTLS(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 	cfg := Config{URL: strings.Replace(srv.URL, "127.0.0.1", "localhost", 1), Network: "local", Timeout: 3 * time.Second, CAFile: certPath, CertFile: certPath, KeyFile: keyPath}
+	t.Chdir(dir)
+	for _, field := range []string{"ca", "cert", "key"} {
+		relative := cfg
+		switch field {
+		case "ca":
+			relative.CAFile = filepath.Base(certPath)
+		case "cert":
+			relative.CertFile = filepath.Base(certPath)
+		case "key":
+			relative.KeyFile = filepath.Base(keyPath)
+		}
+		if _, err := newTransport(relative); err == nil || !strings.Contains(err.Error(), "absolute") {
+			t.Errorf("relative %s path: %v", field, err)
+		}
+	}
 	client, err := newTransport(cfg)
 	if err != nil {
 		t.Fatal(err)

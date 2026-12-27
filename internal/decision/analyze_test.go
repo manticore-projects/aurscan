@@ -13,6 +13,32 @@ type fakeDecider func(context.Context, Request) (Response, error)
 
 func (f fakeDecider) Decide(ctx context.Context, r Request) (Response, error) { return f(ctx, r) }
 
+func TestAnalysisDiagnostics(t *testing.T) {
+	cfg := Config{Model: "requested", Timeout: time.Second}
+	for _, tc := range []struct {
+		err    error
+		reason string
+	}{
+		{ErrModelMismatch, "model_mismatch"},
+		{ErrIncomplete, "provider_incomplete"},
+	} {
+		d := fakeDecider(func(context.Context, Request) (Response, error) {
+			return Response{Model: "actual", Usage: Usage{InputTokens: 8}}, tc.err
+		})
+		r := Analyze(t.Context(), cfg, d, map[string]string{"PKGBUILD": "pkgname=demo\nbuild(){ npm ci; }"}, nil)
+		if r.Reason != tc.reason || len(r.Answers) != 0 || r.Model != "requested" {
+			t.Fatal(r)
+		}
+		if tc.err == ErrModelMismatch && (r.ResolvedModel != "actual" || r.Usage.InputTokens != 8) {
+			t.Fatal(r)
+		}
+	}
+	r := Analyze(t.Context(), cfg, nil, map[string]string{"PKGBUILD": "depends=(nodejs)\nbuild(){ npm ci; }"}, nil)
+	if r.Reason != "evidence_incomplete" {
+		t.Fatal(r)
+	}
+}
+
 func TestAnalysisStates(t *testing.T) {
 	cfg := Config{Mode: "local", Provider: "ollaya", Model: "d1:3b", Timeout: time.Second}
 	files := map[string]string{"PKGBUILD": "pkgname=demo\nbuild(){ npm ci; }"}

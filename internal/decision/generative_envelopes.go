@@ -1,6 +1,17 @@
 package decision
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"math"
+)
+
+func addTokens(total *int, extra int) bool {
+	if extra < 0 || *total < 0 || *total > math.MaxInt-extra {
+		return false
+	}
+	*total += extra
+	return true
+}
 
 // Keep provider metadata out of the generated answer and vice versa.
 type generation struct {
@@ -36,8 +47,8 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 				Message      chatMessage `json:"message"`
 			} `json:"choices"`
 			Usage struct {
-				Prompt     int `json:"prompt_tokens"`
-				Completion int `json:"completion_tokens"`
+				Prompt     *int `json:"prompt_tokens"`
+				Completion *int `json:"completion_tokens"`
 			} `json:"usage"`
 		}
 		if json.Unmarshal(raw, &reply) != nil || reply.Error != nil || len(reply.Choices) != 1 {
@@ -50,7 +61,7 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 		if c.FinishReason != "stop" || !c.Message.valid() {
 			return generation{}, ErrInvalidResponse
 		}
-		return generation{reply.Model, c.Message.Content, Usage{InputTokens: reply.Usage.Prompt, OutputTokens: reply.Usage.Completion}}, nil
+		return generation{reply.Model, c.Message.Content, wireUsage{reply.Usage.Prompt, reply.Usage.Completion}.counts()}, nil
 
 	case "openai-responses":
 		var reply struct {
@@ -64,7 +75,7 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 				Status  string      `json:"status"`
 				Content []textBlock `json:"content"`
 			} `json:"output"`
-			Usage Usage `json:"usage"`
+			Usage wireUsage `json:"usage"`
 		}
 		if json.Unmarshal(raw, &reply) != nil || reply.Error != nil {
 			return generation{}, ErrInvalidResponse
@@ -89,7 +100,7 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 			}
 			text = item.Content[0].Text
 		}
-		return generation{reply.Model, text, reply.Usage}, nil
+		return generation{reply.Model, text, reply.Usage.counts()}, nil
 
 	case "ollama":
 		var reply struct {
@@ -98,8 +109,8 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 			Done       bool             `json:"done"`
 			Reason     string           `json:"done_reason"`
 			Message    chatMessage      `json:"message"`
-			Prompt     int              `json:"prompt_eval_count"`
-			Completion int              `json:"eval_count"`
+			Prompt     *int             `json:"prompt_eval_count"`
+			Completion *int             `json:"eval_count"`
 		}
 		if json.Unmarshal(raw, &reply) != nil || reply.Error != nil {
 			return generation{}, ErrInvalidResponse
@@ -110,7 +121,7 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 		if reply.Reason != "stop" || !reply.Message.valid() {
 			return generation{}, ErrInvalidResponse
 		}
-		return generation{reply.Model, reply.Message.Content, Usage{InputTokens: reply.Prompt, OutputTokens: reply.Completion}}, nil
+		return generation{reply.Model, reply.Message.Content, wireUsage{reply.Prompt, reply.Completion}.counts()}, nil
 
 	case "anthropic":
 		var reply struct {
@@ -119,7 +130,11 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 			Role       string           `json:"role"`
 			StopReason string           `json:"stop_reason"`
 			Content    []textBlock      `json:"content"`
-			Usage      Usage            `json:"usage"`
+			Usage      struct {
+				wireUsage
+				CacheCreation int `json:"cache_creation_input_tokens"`
+				CacheRead     int `json:"cache_read_input_tokens"`
+			} `json:"usage"`
 		}
 		if json.Unmarshal(raw, &reply) != nil || reply.Error != nil || reply.Role != "" && reply.Role != "assistant" {
 			return generation{}, ErrInvalidResponse
@@ -140,7 +155,11 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 			}
 			text = part.Text
 		}
-		return generation{reply.Model, text, reply.Usage}, nil
+		usage := reply.Usage.counts()
+		if !addTokens(&usage.InputTokens, reply.Usage.CacheCreation) || !addTokens(&usage.InputTokens, reply.Usage.CacheRead) {
+			return generation{}, ErrInvalidResponse
+		}
+		return generation{reply.Model, text, usage}, nil
 
 	case "gemini":
 		var reply struct {
@@ -160,8 +179,9 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 				} `json:"content"`
 			} `json:"candidates"`
 			Usage struct {
-				Prompt     int `json:"promptTokenCount"`
-				Completion int `json:"candidatesTokenCount"`
+				Prompt     *int `json:"promptTokenCount"`
+				Completion *int `json:"candidatesTokenCount"`
+				Thoughts   int  `json:"thoughtsTokenCount"`
 			} `json:"usageMetadata"`
 		}
 		if json.Unmarshal(raw, &reply) != nil || reply.Error != nil || reply.PromptFeedback.BlockReason != "" || len(reply.Candidates) != 1 {
@@ -184,7 +204,11 @@ func extractGeneration(protocol string, raw []byte) (generation, error) {
 			}
 			text = part.Text
 		}
-		return generation{reply.Model, text, Usage{InputTokens: reply.Usage.Prompt, OutputTokens: reply.Usage.Completion}}, nil
+		usage := wireUsage{reply.Usage.Prompt, reply.Usage.Completion}.counts()
+		if !addTokens(&usage.OutputTokens, reply.Usage.Thoughts) {
+			return generation{}, ErrInvalidResponse
+		}
+		return generation{reply.Model, text, usage}, nil
 	default:
 		return generation{}, ErrUnsupported
 	}

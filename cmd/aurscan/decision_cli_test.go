@@ -46,6 +46,27 @@ func TestDecisionCLI(t *testing.T) {
 			t.Fatal(code, data, calls.Load())
 		}
 	}
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{nil, []string{"Decisions off", "validated for static", "primary discovery enabled", "model=d1:3b"}},
+		{[]string{"--decision=local"}, []string{"Decisions local", "network=local", "primary discovery disabled"}},
+		{[]string{"--decision=hybrid", "--rules-only"}, []string{"Decisions off", "rules-only", "primary discovery disabled"}},
+		{[]string{"--decision=static", "--decision-protocol=openai-chat", "--decision-model-selection=server", "--decision-model="}, []string{"Decisions static", "server-selected"}},
+	} {
+		data, code := run(append(tc.args, "--decision-check")...)
+		for _, want := range tc.want {
+			if code != 0 || !strings.Contains(data, want) || strings.Contains(data, srv.URL) || calls.Load() != 0 {
+				t.Fatalf("check %v: exit %d, output %q, want %q", tc.args, code, data, want)
+			}
+		}
+	}
+	for _, arg := range []string{"--decision-profile=lab", "--decision-model=demo"} {
+		if data, code := run(arg, "--json", "-"); code != 255 || data != "" || calls.Load() != 0 {
+			t.Fatal(code, data, calls.Load())
+		}
+	}
 	for _, arg := range []string{"--decision-api-key=secret", "--decision-protocol=bad", "--decision-url=http://example.org", "--decision-provider=first"} {
 		if data, code := run("--decision=local", "--decision-provider=demo", arg, "--json", "-"); code != 255 || data != "" || calls.Load() != 0 {
 			t.Fatal(code, data, calls.Load())

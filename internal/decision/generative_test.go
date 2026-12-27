@@ -180,16 +180,39 @@ func TestGenerativeHTTP(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := client.Decide(t.Context(), req)
-			if requests.Load() != 1 || err != tc.wantErr || err == nil && (got.Model != "resolved" || got.Answers["src"].Choice != "upstream") {
+			if requests.Load() != 1 || !errors.Is(err, tc.wantErr) || got.Model != "resolved" || got.Usage.InputTokens != 42 ||
+				err == nil && got.Answers["src"].Choice != "upstream" || err != nil && len(got.Answers) != 0 {
 				t.Fatalf("%d requests, response %#v, err %v", requests.Load(), got, err)
 			}
 		})
 	}
 }
 
+func TestProviderTokenBreakdown(t *testing.T) {
+	for _, tc := range []struct {
+		protocol, field, replacement string
+		input, output                int
+	}{
+		{"gemini", `"candidatesTokenCount":8`, `"candidatesTokenCount":8,"thoughtsTokenCount":12`, 42, 20},
+		{"anthropic", `"input_tokens":42`, `"input_tokens":42,"cache_creation_input_tokens":3,"cache_read_input_tokens":4`, 49, 8},
+		{"gemini", `"candidatesTokenCount":8`, `"candidatesTokenCount":8,"thoughtsTokenCount":-1`, -1, -1},
+		{"anthropic", `"input_tokens":42`, `"input_tokens":42,"cache_read_input_tokens":9223372036854775807`, -1, -1},
+	} {
+		raw := strings.Replace(fillGeneration(generationFixtures[tc.protocol], labels), tc.field, tc.replacement, 1)
+		got, err := decodeGenerative(Config{Protocol: tc.protocol}, generationRequest(), []byte(raw))
+		if tc.input < 0 {
+			if !errors.Is(err, ErrInvalidResponse) {
+				t.Errorf("%s accepted invalid usage: %+v", tc.protocol, got.Usage)
+			}
+		} else if err != nil || got.Usage.InputTokens != tc.input || got.Usage.OutputTokens != tc.output {
+			t.Errorf("%s usage: %+v, %v", tc.protocol, got.Usage, err)
+		}
+	}
+}
+
 func TestGenerativeResponses(t *testing.T) {
 	want := Response{
-		Model: "resolved", Usage: Usage{InputTokens: 42, OutputTokens: 8},
+		Model: "resolved", Usage: Usage{InputTokens: 42, OutputTokens: 8, Complete: true},
 		Answers: map[string]Answer{
 			"src": {Type: "choice", Choice: "upstream", ConfidenceKind: "unavailable"},
 			"dep": {Type: "choice", Choice: "unclear", ConfidenceKind: "unavailable"},

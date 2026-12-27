@@ -7,7 +7,8 @@ import (
 	"github.com/manticore-projects/aurscan/internal/rules"
 )
 
-// Decider returns a complete, validated set of answers or an error.
+// Only a successful call returns answers. Strict model mismatches may
+// return validated model and usage metadata for diagnostics.
 type Decider interface {
 	Decide(context.Context, Request) (Response, error)
 }
@@ -23,6 +24,7 @@ func Analyze(ctx context.Context, cfg Config, d Decider, files map[string]string
 	candidates, err := Candidates(files, hits)
 	if err != nil {
 		result.Status = "incomplete"
+		result.Reason = "evidence_incomplete"
 		return result
 	}
 	if len(candidates) == 0 {
@@ -52,8 +54,14 @@ func Analyze(ctx context.Context, cfg Config, d Decider, files map[string]string
 			result.Status = "unsupported"
 		case errors.Is(err, ErrIncomplete):
 			result.Status = "incomplete"
+			result.Reason = "provider_incomplete"
 		case errors.Is(err, ErrTimeout), errors.Is(err, context.DeadlineExceeded):
 			result.Status = "timeout"
+		case errors.Is(err, ErrModelMismatch):
+			result.Status = "invalid_response"
+			result.Reason = "model_mismatch"
+			result.ResolvedModel = resp.Model
+			result.Usage = resp.Usage
 		case errors.Is(err, ErrInvalidResponse):
 			result.Status = "invalid_response"
 		default:

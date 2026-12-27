@@ -113,7 +113,8 @@ func Resolve(flags map[string]string, check, score bool) (Config, error) {
 		return ""
 	}
 	mode := cmp.Or(get("mode"), "off")
-	if check && mode == "off" {
+	implicitStatic := check && mode == "off"
+	if implicitStatic {
 		mode = "static"
 	}
 	switch mode {
@@ -153,7 +154,8 @@ func Resolve(flags map[string]string, check, score bool) (Config, error) {
 		}
 	}
 	cfg := Config{
-		Mode: mode, Profile: profile, Provider: values["provider"], Protocol: values["protocol"],
+		ImplicitStatic: implicitStatic,
+		Mode:           mode, Profile: profile, Provider: values["provider"], Protocol: values["protocol"],
 		URL: values["url"], Model: values["model"], Command: values["command"],
 		ModelSelection: cmp.Or(values["model_selection"], "explicit"),
 		ModelPolicy:    cmp.Or(values["model_policy"], "strict"),

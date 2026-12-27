@@ -4,11 +4,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -99,6 +101,7 @@ type observation struct {
 	Question       string             `json:"question"`
 	Expected       string             `json:"expected"`
 	Status         string             `json:"status"`
+	Reason         string             `json:"reason,omitempty"`
 	Choice         string             `json:"choice,omitempty"`
 	Confidence     *float64           `json:"confidence,omitempty"`
 	Probabilities  map[string]float64 `json:"probabilities,omitempty"`
@@ -107,16 +110,26 @@ type observation struct {
 }
 
 type report struct {
-	Protocol        string             `json:"protocol"`
-	RequestedModel  string             `json:"requested_model"`
-	ResolvedModels  []string           `json:"resolved_models"`
-	Provider        string             `json:"provider"`
-	Model           string             `json:"model"`
-	Revision        string             `json:"revision,omitempty"`
-	Corpus          string             `json:"corpus"`
-	QuestionVersion string             `json:"question_version"`
-	Summary         map[string]metrics `json:"summary"`
-	Cases           []observation      `json:"cases"`
+	Protocol            string                        `json:"protocol"`
+	RequestedModel      string                        `json:"requested_model"`
+	ResolvedModels      []string                      `json:"resolved_models"`
+	Provider            string                        `json:"provider"`
+	Model               string                        `json:"model"`
+	Revision            string                        `json:"revision,omitempty"`
+	Corpus              string                        `json:"corpus"`
+	CasesSHA256         string                        `json:"cases_sha256"`
+	ModelSelection      string                        `json:"model_selection"`
+	ModelPolicy         string                        `json:"model_policy"`
+	Format              string                        `json:"format,omitempty"`
+	MinConfidence       *float64                      `json:"min_confidence,omitempty"`
+	MinProbability      *float64                      `json:"min_probability,omitempty"`
+	TimeoutSeconds      int64                         `json:"timeout_seconds"`
+	TotalTimeoutSeconds int64                         `json:"total_timeout_seconds,omitempty"`
+	MaxRequests         int                           `json:"max_requests,omitempty"`
+	QuestionVersion     string                        `json:"question_version"`
+	Summary             map[string]metrics            `json:"summary"`
+	ByModel             map[string]map[string]metrics `json:"by_model,omitempty"`
+	Cases               []observation                 `json:"cases"`
 }
 
 type options struct {
@@ -218,11 +231,25 @@ func evaluate(ctx context.Context, cfg decision.Config, client decision.Decider,
 	out := report{
 		Provider: cfg.Provider, Protocol: cfg.Protocol, Model: cfg.Model, RequestedModel: cfg.Model,
 		Corpus: corpusFile, QuestionVersion: decision.QuestionVersion, Summary: make(map[string]metrics),
+		ModelSelection: cfg.ModelSelection, ModelPolicy: cfg.ModelPolicy, Format: cfg.Format,
+		TimeoutSeconds: int64(cfg.Timeout / time.Second), TotalTimeoutSeconds: int64(cfg.TotalTimeout / time.Second), MaxRequests: cfg.MaxRequests,
 	}
+	if cfg.Protocol == "systemone" {
+		conf, prob := cfg.NativeThresholds()
+		out.MinConfidence, out.MinProbability = &conf, &prob
+	}
+	// Identify the actual selection, including order and -limit, without
+	// publishing the corpus path or package text.
+	digest := sha256.New()
+	enc := json.NewEncoder(digest)
+	var input, output int
 	resolved := make(map[string]bool)
 	groups := make(map[string][]observation)
 	for _, c := range cases {
 		if err := ctx.Err(); err != nil {
+			return report{}, err
+		}
+		if err := enc.Encode(c); err != nil {
 			return report{}, err
 		}
 		hits := rules.Scan(c.Files)
@@ -233,9 +260,14 @@ func evaluate(ctx context.Context, cfg decision.Config, client decision.Decider,
 		}
 		o := observation{
 			ID: c.ID, Split: c.Split, Question: c.Question, Expected: c.Expected,
-			Status: result.Status, Millis: time.Since(start).Milliseconds(), Usage: result.Usage,
+			Status: result.Status, Reason: result.Reason, Millis: time.Since(start).Milliseconds(), Usage: result.Usage,
 			RequestedModel: result.RequestedModel, ResolvedModel: result.ResolvedModel,
 		}
+		if o.Usage.InputTokens > math.MaxInt-input || o.Usage.OutputTokens > math.MaxInt-output {
+			return report{}, fmt.Errorf("evaluation token totals overflow")
+		}
+		input += o.Usage.InputTokens
+		output += o.Usage.OutputTokens
 		if result.ResolvedModel != "" {
 			resolved[result.ResolvedModel] = true
 		}
@@ -260,8 +292,26 @@ func evaluate(ctx context.Context, cfg decision.Config, client decision.Decider,
 		key := c.Split + "/" + c.Question
 		groups[key] = append(groups[key], o)
 	}
+	out.CasesSHA256 = fmt.Sprintf("%x", digest.Sum(nil))
+	if len(resolved) > 1 {
+		out.ByModel = make(map[string]map[string]metrics)
+	}
 	for k, rows := range groups {
 		out.Summary[k] = summarize(rows)
+		if out.ByModel != nil {
+			byModel := make(map[string][]observation)
+			for _, row := range rows {
+				if row.ResolvedModel != "" {
+					byModel[row.ResolvedModel] = append(byModel[row.ResolvedModel], row)
+				}
+			}
+			for model, subset := range byModel {
+				if out.ByModel[model] == nil {
+					out.ByModel[model] = make(map[string]metrics)
+				}
+				out.ByModel[model][k] = summarize(subset)
+			}
+		}
 	}
 	out.ResolvedModels = slices.AppendSeq([]string{}, maps.Keys(resolved))
 	slices.Sort(out.ResolvedModels)

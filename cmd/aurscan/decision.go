@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"slices"
@@ -48,7 +49,12 @@ func manualOptions(args []string) ([]string, pipeline.Scanner, error) {
 				key = "mode"
 			}
 			_, duplicate := flags[key]
-			clearable := slices.Contains([]string{"model", "key_env", "auth_header", "cert_file", "key_file", "ca_file"}, key)
+			// Switching protocols can make settings from a lower layer invalid.
+			// Require an explicit clear instead of dropping them automatically.
+			clearable := slices.Contains([]string{
+				"model", "url", "command", "network", "auth", "format", "key_env", "auth_header",
+				"cert_file", "key_file", "ca_file", "min_confidence", "min_probability",
+			}, key)
 			if !ok || value == "" && !clearable || !slices.Contains(decision.OptionNames(), key) || duplicate {
 				return nil, s, errors.New("invalid or duplicate decision flag (use --decision=MODE and --decision-OPTION=VALUE)")
 			}
@@ -68,13 +74,21 @@ func manualOptions(args []string) ([]string, pipeline.Scanner, error) {
 	if list {
 		return rest, s, nil
 	}
-	if !check && (pipeline.AllowRulesOnly() || len(rest) > 0 && rest[0] == "--gen-file") {
+	suppressed := pipeline.AllowRulesOnly() || len(rest) > 0 && rest[0] == "--gen-file"
+	if !check && suppressed {
 		flags["mode"] = "off"
 	}
 	score := len(rest) > 0 && rest[0] == "--score"
 	cfg, err := decision.Resolve(flags, check, score)
 	if err != nil {
 		return nil, s, err
+	}
+	if cfg.Mode == "off" && !suppressed {
+		for key := range flags {
+			if key != "mode" {
+				return nil, s, errors.New("decision options require --decision=local, --decision=static or --decision=hybrid (use --decision-check to validate without scanning)")
+			}
+		}
 	}
 	if (cfg.Mode == "local" || cfg.Mode == "static") && pipeline.RequireLLM() {
 		return nil, s, errors.New("static and local decision modes cannot satisfy AURSCAN_REQUIRE_LLM=1")
@@ -88,6 +102,30 @@ func manualOptions(args []string) ([]string, pipeline.Scanner, error) {
 		s.Decider = client
 	}
 	return rest, s, nil
+}
+
+func printDecisionCheck(cfg decision.Config) {
+	mode := cfg.Mode
+	primary := "disabled"
+	switch {
+	case pipeline.AllowRulesOnly():
+		mode = "off (rules-only, validated for " + cfg.Mode + ")"
+	case cfg.ImplicitStatic:
+		mode = "off (validated for static)"
+		primary = "enabled"
+	case mode == "hybrid":
+		primary = "enabled"
+	}
+	model := "model=" + cfg.Model + " policy=" + cfg.ModelPolicy
+	if cfg.ModelSelection == "server" {
+		model = "server-selected model"
+	}
+	transport := "network=" + cfg.Network + " auth=" + cfg.Auth
+	if cfg.Protocol == "exec" {
+		transport = "trusted executable (network unrestricted)"
+	}
+	fmt.Printf("Decisions %s, primary discovery %s.\n", mode, primary)
+	fmt.Printf("Decision settings valid (provider=%s protocol=%s %s %s). No inference performed.\n", cfg.Provider, cfg.Protocol, model, transport)
 }
 
 // Intercept Ctrl-C only while an advisory needs to release its transport

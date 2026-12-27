@@ -112,6 +112,23 @@ func TestLocalClientBadResponses(t *testing.T) {
 	}
 }
 
+func TestUsagePresence(t *testing.T) {
+	for _, tc := range []struct {
+		raw      string
+		complete bool
+	}{
+		{`"input_tokens":0,"output_tokens":0`, true},
+		{`"input_tokens":0`, false},
+		{"", false},
+	} {
+		raw := strings.Replace(clientReply, `"input_tokens":71,"output_tokens":0`, tc.raw, 1)
+		got, err := decodeNative([]byte(raw), clientRequest())
+		if err != nil || got.Usage.Complete != tc.complete {
+			t.Fatalf("%s: %+v, %v", tc.raw, got.Usage, err)
+		}
+	}
+}
+
 func TestLocalClientFailures(t *testing.T) {
 	for _, tc := range []struct {
 		code int
@@ -269,8 +286,9 @@ func TestNativeIdentityPolicy(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := testClient(t, srv.URL)
-	if _, err := c.Decide(t.Context(), clientRequest()); !errors.Is(err, ErrInvalidResponse) {
-		t.Fatal(err)
+	rejected, err := c.Decide(t.Context(), clientRequest())
+	if !errors.Is(err, ErrInvalidResponse) || rejected.Model != "actual" || len(rejected.Answers) != 0 || rejected.Usage.InputTokens != 71 {
+		t.Fatal(rejected, err)
 	}
 	c.cfg.ModelPolicy = "alias"
 	result, err := c.Decide(t.Context(), clientRequest())

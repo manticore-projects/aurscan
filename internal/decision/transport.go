@@ -5,15 +5,42 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 )
+
+// A scan may run inside an untrusted checkout. Resolve trust material
+// independently of that directory and never report paths or PEM data.
+func readTLSFile(path string) ([]byte, error) {
+	if !filepath.IsAbs(path) {
+		return nil, errors.New("decision TLS files require absolute paths")
+	}
+	const limit = 4 << 20
+	invalid := errors.New("expected a readable regular decision TLS file up to 4 MiB")
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, invalid
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, invalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return nil, invalid
+	}
+	return data, nil
+}
 
 func newTransport(cfg Config) (*http.Client, error) {
 	if cfg.Network == "" {
@@ -28,9 +55,12 @@ func newTransport(cfg Config) (*http.Client, error) {
 		return nil, errors.New("decision TLS settings require HTTPS")
 	}
 	if cfg.CAFile != "" {
-		pem, err := os.ReadFile(cfg.CAFile)
+		pem, err := readTLSFile(cfg.CAFile)
+		if err != nil {
+			return nil, err
+		}
 		tlsConfig.RootCAs = x509.NewCertPool()
-		if err != nil || !tlsConfig.RootCAs.AppendCertsFromPEM(pem) {
+		if !tlsConfig.RootCAs.AppendCertsFromPEM(pem) {
 			return nil, errors.New("invalid decision CA file")
 		}
 	}
@@ -38,7 +68,15 @@ func newTransport(cfg Config) (*http.Client, error) {
 		if cfg.CertFile == "" || cfg.KeyFile == "" {
 			return nil, errors.New("decision client certificate and key must be set together")
 		}
-		cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+		certPEM, err := readTLSFile(cfg.CertFile)
+		if err != nil {
+			return nil, err
+		}
+		keyPEM, err := readTLSFile(cfg.KeyFile)
+		if err != nil {
+			return nil, err
+		}
+		cert, err := tls.X509KeyPair(certPEM, keyPEM)
 		if err != nil {
 			return nil, errors.New("invalid decision client certificate or key")
 		}

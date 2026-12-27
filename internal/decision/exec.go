@@ -122,10 +122,10 @@ func decodeCommandResponse(raw []byte, req Request) (Response, error) {
 	// Keep the wire schema separate from Answer. Only the scanner can set
 	// confidence_kind or add other presentation fields.
 	var result struct {
-		Version   int    `json:"version"`
-		Model     string `json:"model"`
-		Usage     Usage  `json:"usage"`
-		Truncated bool   `json:"state_truncated"`
+		Version   int       `json:"version"`
+		Model     string    `json:"model"`
+		Usage     wireUsage `json:"usage"`
+		Truncated bool      `json:"state_truncated"`
 		Answers   map[string]struct {
 			Type          string             `json:"type"`
 			Choice        string             `json:"choice"`
@@ -142,10 +142,11 @@ func decodeCommandResponse(raw []byte, req Request) (Response, error) {
 	if result.Truncated {
 		return Response{}, ErrIncomplete
 	}
-	if result.Model == "" || len(result.Answers) != len(req.Questions) || result.Usage.InputTokens < 0 || result.Usage.OutputTokens < 0 {
+	usage := result.Usage.counts()
+	if result.Model == "" || len(result.Answers) != len(req.Questions) || usage.InputTokens < 0 || usage.OutputTokens < 0 {
 		return Response{}, ErrInvalidResponse
 	}
-	resp := Response{Model: result.Model, Usage: result.Usage, Answers: make(map[string]Answer, len(req.Questions))}
+	resp := Response{Model: result.Model, Usage: usage, Answers: make(map[string]Answer, len(req.Questions))}
 	for id, q := range req.Questions {
 		v := result.Answers[id]
 		a := Answer{Type: v.Type, Choice: v.Choice, Confidence: v.Confidence, Noul: v.Noul, Probabilities: v.Probabilities}

@@ -3,6 +3,7 @@ package decision
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -18,11 +19,13 @@ var (
 	ErrUnavailable     = errors.New("decision provider unavailable")
 	ErrTimeout         = errors.New("decision deadline exceeded")
 	ErrInvalidResponse = errors.New("invalid decision response")
+	ErrModelMismatch   = fmt.Errorf("%w: model mismatch", ErrInvalidResponse)
 	ErrIncomplete      = errors.New("incomplete decision evidence")
 )
 
 type Config struct {
 	Mode, Provider, Protocol, Model, URL         string
+	ImplicitStatic                               bool // Validation or evaluation with ordinary scans off.
 	Profile, ModelSelection, ModelPolicy, Format string
 	Network, Auth, KeyEnv, AuthHeader            string
 	CAFile, CertFile, KeyFile, Command           string
@@ -51,8 +54,26 @@ type Response struct {
 }
 
 type Usage struct {
-	InputTokens  int `json:"input_tokens"`
-	OutputTokens int `json:"output_tokens"`
+	InputTokens  int  `json:"input_tokens"`
+	OutputTokens int  `json:"output_tokens"`
+	Complete     bool `json:"complete"`
+}
+
+// A reported zero is different from an absent provider counter.
+type wireUsage struct {
+	Input  *int `json:"input_tokens"`
+	Output *int `json:"output_tokens"`
+}
+
+func (w wireUsage) counts() Usage {
+	u := Usage{Complete: w.Input != nil && w.Output != nil}
+	if w.Input != nil {
+		u.InputTokens = *w.Input
+	}
+	if w.Output != nil {
+		u.OutputTokens = *w.Output
+	}
+	return u
 }
 
 type Answer struct {
@@ -93,6 +114,7 @@ type Result struct {
 	Model           string    `json:"model"`
 	Mode            string    `json:"mode"`
 	Status          string    `json:"status"`
+	Reason          string    `json:"reason,omitempty"`
 	Advisory        bool      `json:"advisory"`
 	QuestionVersion string    `json:"question_version"`
 	Answers         []Finding `json:"answers,omitempty"`
@@ -104,6 +126,17 @@ func (a Answer) Conclusive() bool {
 	return a.accepted(Config{})
 }
 
+func (cfg Config) NativeThresholds() (confidence, probability float64) {
+	confidence, probability = 0.8, 0.5
+	if cfg.MinConfidence != nil {
+		confidence = *cfg.MinConfidence
+	}
+	if cfg.MinProbability != nil {
+		probability = *cfg.MinProbability
+	}
+	return confidence, probability
+}
+
 func (a Answer) accepted(cfg Config) bool {
 	switch a.Type {
 	case "choice":
@@ -113,13 +146,7 @@ func (a Answer) accepted(cfg Config) bool {
 		if a.ConfidenceKind == "unavailable" || a.ConfidenceKind == "self_reported" {
 			return true
 		}
-		conf, prob := 0.8, 0.5
-		if cfg.MinConfidence != nil {
-			conf = *cfg.MinConfidence
-		}
-		if cfg.MinProbability != nil {
-			prob = *cfg.MinProbability
-		}
+		conf, prob := cfg.NativeThresholds()
 		return a.Confidence != nil && *a.Confidence >= conf && (a.Probabilities == nil || a.Probabilities[a.Choice] > prob)
 	case "noul":
 		return a.Noul != nil && (*a.Noul <= 0.2 || *a.Noul >= 0.8)

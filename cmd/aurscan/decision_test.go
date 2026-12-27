@@ -119,3 +119,29 @@ func TestIndependentDecisionFlags(t *testing.T) {
 		t.Fatal("allowed a static scan with required LLM")
 	}
 }
+
+func TestSwitchDecisionProtocols(t *testing.T) {
+	clearDecisionSettings(t)
+	t.Setenv("AURSCAN_DECISION_MODE", "static")
+	t.Setenv("AURSCAN_DECISION_PROVIDER", "fixture")
+	t.Setenv("AURSCAN_DECISION_MODEL", "demo")
+	t.Setenv("AURSCAN_DECISION_URL", "http://localhost/test")
+	t.Setenv("AURSCAN_DECISION_NETWORK", "local")
+	t.Setenv("AURSCAN_DECISION_AUTH", "none")
+	t.Setenv("AURSCAN_DECISION_FORMAT", "json")
+	args := []string{"--decision-check", "--decision-protocol=exec", "--decision-command=/bin/true"}
+	if _, _, err := manualOptions(args); err == nil {
+		t.Fatal("silently ignored inherited HTTP settings")
+	}
+	args = append(args, "--decision-url=", "--decision-network=", "--decision-auth=", "--decision-format=")
+	if _, s, err := manualOptions(args); err != nil || s.Config.Command != "/bin/true" || s.Config.URL != "" {
+		t.Fatal(s.Config, err)
+	}
+	t.Setenv("AURSCAN_DECISION_COMMAND", "/bin/true")
+	t.Setenv("AURSCAN_DECISION_MIN_CONFIDENCE", "0.7")
+	t.Setenv("AURSCAN_DECISION_MIN_PROBABILITY", "0.6")
+	args = []string{"--decision-check", "--decision-protocol=openai-chat", "--decision-command=", "--decision-min-confidence=", "--decision-min-probability="}
+	if _, s, err := manualOptions(args); err != nil || s.Config.Command != "" || s.Config.Format != "json" {
+		t.Fatal(s.Config, err)
+	}
+}

@@ -4,6 +4,9 @@ Run from the repository root with an already running local Ollaya instance and
 an installed model. This command does not start the server or pull weights.
 
 ```sh
+export AURSCAN_DECISION_PROVIDER=ollaya
+export AURSCAN_DECISION_PROTOCOL=systemone
+export AURSCAN_DECISION_URL=http://127.0.0.1:11435/v1/systemone
 go run ./cmd/aurscan-eval -model d1:3b -limit 4
 go run ./cmd/aurscan-eval -model d1:3b > /tmp/aurscan-d1.json
 ```
@@ -44,19 +47,27 @@ packages or their maintainers follow from this dataset.
 Metrics are grouped by split and question. A positive means `third_party` or
 `unrelated`. Third-party includes legitimate downstream patches. It describes
 source ownership and implies no judgement of malice. Only completed positive
-answers count as delivered positives. A conclusive choice must have model
-confidence of at least 0.80, a majority probability and a label other than
-`unclear`. Missed positives include abstentions
-and errors. Cases labeled `unclear` are excluded from binary rates. Undefined
-rates are null.
+answers count as delivered positives. Each case scores its labeled question.
+System One defaults to confidence of at least 0.80 and a majority probability.
+Categorical protocols can return labels without confidence. All protocols
+abstain on `unclear`. Cases labeled `unclear` are excluded from binary rates.
 
-Abstentions include skipped, incomplete and inconclusive results. The
-multiclass Brier score sums squared errors over labels and averages over
-answered cases. Expected calibration error uses ten equal-width bins of top
-label probability. Both metrics use all valid distributions, including
-inconclusive ones. Model confidence is reported separately. Latency includes
-evidence selection and the model call and excludes static scanning. The
-first request can include model loading.
+- `abstained` counts inconclusive answers. `unevaluated` counts skips and
+  incomplete evidence. Provider truncation and model mismatches count as
+  errors. See `outcomes` for the breakdown. Recall includes missed positives
+  in every category.
+- Brier score and expected calibration error use native distributions,
+  including inconclusive ones. Undefined metrics are null.
+- Latency includes evidence selection and the model call. `timed_cases`
+  excludes unevaluated cases and budget exhaustion. The first call can
+  include model loading. `complete_usage_cases` counts responses with both
+  token counters, including explicit zeroes.
+
+Compare `cases_sha256` and the effective thresholds, budgets and model policy
+before comparing runs. The digest covers the selected examples in order
+after applying `-limit`. If multiple model IDs were reported, `by_model`
+breaks out the identified cases. The overall summary also includes failures
+without a reported model ID.
 
 The sample is small and structured. Variants within families are correlated.
 Treat these metrics as regression signals and include representative reviewed
@@ -68,6 +79,9 @@ Ollaya 0.18.0 ran each installed model on CPU on the same Intel Core
 i9-13900K. All 600 requests returned valid answers. The 40 calibration
 examples per model are excluded from the table. We used the same confidence
 cutoff for all models. **A conclusive answer can still be wrong.**
+
+The `decider:4b` rows use the completed run with 160 held-out answers.
+They exclude any interrupted run.
 
 | Model and digest prefix | Question | Conclusive / held out | Precision | Recall | p50 / p95 ms | ECE | Brier |
 |---|---|---:|---:|---:|---:|---:|---:|
