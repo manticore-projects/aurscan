@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -226,12 +225,11 @@ func main() {
 		return
 	}
 	ctx := context.Background()
-	var stop context.CancelFunc
 	if scanner.Decider != nil {
-		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
-		defer stop()
-		// Restore default interrupt handling after the first cancellation.
-		context.AfterFunc(ctx, stop)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		scanner.Decider = interruptibleDecider{scanner.Decider, cancel}
 	}
 	var results []scan.Result
 	switch args[0] {
@@ -286,12 +284,8 @@ func main() {
 	default:
 		results = scanArgs(ctx, args, scanner)
 	}
-	if stop != nil {
-		interrupted := ctx.Err() != nil
-		stop()
-		if interrupted {
-			os.Exit(130)
-		}
+	if ctx.Err() != nil {
+		os.Exit(130)
 	}
 	if len(results) == 0 {
 		fmt.Fprintln(os.Stderr, ui.Red("error: ")+"nothing scanned")

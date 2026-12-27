@@ -2,13 +2,24 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/manticore-projects/aurscan/internal/decision"
 )
 
-func TestManualOptions(t *testing.T) {
-	for _, key := range []string{"DECISION_MODE", "DECISION_PROVIDER", "DECISION_URL", "DECISION_TIMEOUT", "DECISION_MODEL", "RULES_ONLY", "REQUIRE_LLM"} {
-		t.Setenv("AURSCAN_"+key, "")
+func clearDecisionSettings(t *testing.T) {
+	t.Helper()
+	t.Setenv("AURSCAN_CONFIG_DIR", t.TempDir())
+	t.Setenv("AURSCAN_RULES_ONLY", "")
+	t.Setenv("AURSCAN_REQUIRE_LLM", "")
+	for _, key := range decision.OptionNames() {
+		t.Setenv("AURSCAN_DECISION_"+strings.ToUpper(key), "")
 	}
+}
+
+func TestManualOptions(t *testing.T) {
+	clearDecisionSettings(t)
 	t.Setenv("AURSCAN_DECISION_MODE", "hybrid")
 	t.Setenv("AURSCAN_DECISION_PROVIDER", "custom")
 	t.Setenv("AURSCAN_DECISION_PROTOCOL", "systemone")
@@ -84,10 +95,7 @@ func TestScoreIgnoresAdvisoryOnlyOptions(t *testing.T) {
 }
 
 func TestIndependentDecisionFlags(t *testing.T) {
-	t.Setenv("AURSCAN_CONFIG_DIR", t.TempDir())
-	t.Setenv("AURSCAN_RULES_ONLY", "")
-	t.Setenv("AURSCAN_REQUIRE_LLM", "")
-	t.Setenv("AURSCAN_DECISION_MODE", "off")
+	clearDecisionSettings(t)
 	inputs := []string{"--decision=static", "--decision-provider=internal", "--decision-protocol=openai-chat", "--decision-model-selection=server", "--decision-url=https://api.example.org/route", "--decision-network=remote", "--decision-format=json", "--decision-check"}
 	args, s, err := manualOptions(inputs)
 	if err != nil || !reflect.DeepEqual(args, []string{"--decision-check"}) || s.Decider == nil || s.Config.Mode != "static" || s.Config.Model != "" || s.Config.Provider != "internal" || s.Config.Format != "json" {
@@ -98,6 +106,14 @@ func TestIndependentDecisionFlags(t *testing.T) {
 			t.Error("accepted", option)
 		}
 	}
+	t.Setenv("AURSCAN_DECISION_MODEL", "inherited")
+	if _, _, err := manualOptions(append(inputs, "--decision-model=")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := manualOptions(append(inputs, "--decision-model=", "--decision-model=")); err == nil {
+		t.Fatal("accepted duplicate clear")
+	}
+	t.Setenv("AURSCAN_DECISION_MODEL", "")
 	t.Setenv("AURSCAN_REQUIRE_LLM", "1")
 	if _, _, err := manualOptions(inputs); err == nil {
 		t.Fatal("allowed a static scan with required LLM")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/manticore-projects/aurscan/internal/decision"
 )
@@ -74,5 +76,39 @@ func TestDecisionCLI(t *testing.T) {
 	data, code = run("--decision=hybrid", "--json", "-")
 	if code != 255 || !strings.Contains(data, `"failed": true`) || calls.Load() != 2 {
 		t.Fatal(code, data, calls.Load())
+	}
+}
+
+func TestInterruptDecisionRequest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-ctx.Done():
+		}
+	}))
+	defer srv.Close()
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDecisionCLI$", "--", "--decision=static", "--json", "-")
+	cmd.Env = []string{"AURSCAN_TEST_CLI=1", "AURSCAN_CONFIG_DIR=" + t.TempDir(), "AURSCAN_DECISION_PROTOCOL=systemone", "AURSCAN_DECISION_MODEL=demo", "AURSCAN_DECISION_PROVIDER=arbitrary", "AURSCAN_DECISION_URL=" + srv.URL}
+	cmd.Stdin = strings.NewReader("pkgname=demo\nbuild(){ npm ci; }\n")
+	var output strings.Builder
+	cmd.Stdout = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			t.Error(err)
+		}
+	case <-ctx.Done():
+		t.Error("no decision request")
+	}
+	err := cmd.Wait()
+	if err == nil || cmd.ProcessState.ExitCode() != 130 || output.Len() != 0 {
+		t.Fatalf("interrupt returned %v, stdout %q", err, output.String())
 	}
 }

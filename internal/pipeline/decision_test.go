@@ -175,3 +175,13 @@ func TestDecisionNeverChangesHooksOrStaticFloor(t *testing.T) {
 		}
 	}
 }
+
+func TestCanceledScanDoesNotStartReview(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	p := &fakeProvider{}
+	r := testScanner("hybrid", p).RunContext(ctx, "demo", scan.Files{"PKGBUILD": demoBuild}, "")
+	if !r.Failed || r.V.Verdict == "OK" || p.calls != 0 || r.Decision != nil {
+		t.Fatal(r)
+	}
+}

@@ -52,6 +52,9 @@ func (s Scanner) Run(pkg string, files scan.Files, rep string) scan.Result {
 }
 
 func (s Scanner) RunContext(ctx context.Context, pkg string, files scan.Files, rep string) scan.Result {
+	if ctx.Err() != nil {
+		return scan.Result{Pkg: pkg, Failed: true, V: scan.Verdict{Verdict: "SUSPICIOUS", Summary: "scan canceled (fail-closed)"}}
+	}
 	// Opt-in: retrieve the scripts this package pipes into a shell, so the
 	// reviewer sees what the URL serves rather than having to curl it by hand.
 	// Purely additive — see fetchRemoteScripts.

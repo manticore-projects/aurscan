@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
 
@@ -45,7 +47,9 @@ func manualOptions(args []string) ([]string, pipeline.Scanner, error) {
 			if name == "--decision" {
 				key = "mode"
 			}
-			if !ok || value == "" || !slices.Contains(decision.OptionNames(), key) || flags[key] != "" {
+			_, duplicate := flags[key]
+			clearable := slices.Contains([]string{"model", "key_env", "auth_header", "cert_file", "key_file", "ca_file"}, key)
+			if !ok || value == "" && !clearable || !slices.Contains(decision.OptionNames(), key) || duplicate {
 				return nil, s, errors.New("invalid or duplicate decision flag (use --decision=MODE and --decision-OPTION=VALUE)")
 			}
 			flags[key] = value
@@ -84,4 +88,22 @@ func manualOptions(args []string) ([]string, pipeline.Scanner, error) {
 		s.Decider = client
 	}
 	return rest, s, nil
+}
+
+// Intercept Ctrl-C only while an advisory needs to release its transport
+// or stop a child process. Preserve normal interrupts during input collection,
+// primary scans and prompts.
+type interruptibleDecider struct {
+	decision.Decider
+	cancelScan context.CancelFunc
+}
+
+func (d interruptibleDecider) Decide(ctx context.Context, req decision.Request) (decision.Response, error) {
+	active, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	result, err := d.Decider.Decide(active, req)
+	if active.Err() == context.Canceled {
+		d.cancelScan()
+	}
+	return result, err
 }
