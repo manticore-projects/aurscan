@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `WALLET-001` also matches the Nano (XNO) node's wallet store,
+  `Nano/wallets.ldb` (`~/Nano` on Linux). The directory is part of the match,
+  so GNU nano's own paths do not fire it.
+
 ### Changed
 - The signed pacman repository is published as the last job of a tag build,
   after the release exists and `SHA256SUMS` is signed. It used to need a

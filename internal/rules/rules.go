@@ -77,8 +77,10 @@ var catalog = []Rule{
 	mk("BROWSER-002", "Browser secret DB access", Critical, `(?i)(logins\.json|cookies\.sqlite|Login Data)`),
 	// "keystore" on its own is a Java/Android/TLS term long before it is a
 	// crypto one, and it matched a SIEM password tool. Qualify it.
+	// Nano/wallets.ldb is the Nano (XNO) node's wallet store (~/Nano on Linux).
+	// The directory is part of the match: GNU nano's own paths never end in it.
 	mk("WALLET-001", "Crypto wallet access", Critical,
-		`(?i)(\.electrum|wallet\.dat|\.config/Exodus|\.ethereum/keystore|/keystore/UTC--)`),
+		`(?i)(\.electrum|wallet\.dat|\.config/Exodus|\.ethereum/keystore|/keystore/UTC--|\bNano/wallets\.ldb\b)`),
 	// --- Critical: privilege / persistence ----------------------------------
 	mk("PRIV-001", "sudo/pkexec in PKGBUILD", Critical, `(?i)\b(sudo|pkexec)\s`),
 	mk("PRIV-003", "sudoers modification", Critical, `(?i)/etc/sudoers`),
